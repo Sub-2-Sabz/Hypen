@@ -49,15 +49,14 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
-      - uses: android-actions/setup-android@v3
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: 'aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android' }
       - uses: swatinem/rust-cache@v2
         with: { workspaces: src-tauri }
-      - name: NDK
+      - name: NDK (runner already ships the Android SDK)
         run: |
-          sdkmanager "ndk;27.0.12077973"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> $GITHUB_ENV
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          if [ -z "$ANDROID_NDK_LATEST_HOME" ]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973"; echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> $GITHUB_ENV; else echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV; fi
       - run: npm install
       - run: npx tauri icon app-icon.png
       - name: Init Android project (once)
@@ -72,23 +71,37 @@ jobs:
   ios:
     runs-on: macos-latest
     continue-on-error: true # needs Apple signing secrets, see README
+    env:
+      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Skip notice
+        if: env.APPLE_DEVELOPMENT_TEAM == ''
+        run: echo "Set the APPLE_DEVELOPMENT_TEAM secret to build iOS. Skipping."
+
+      - if: env.APPLE_DEVELOPMENT_TEAM != ''
+        uses: actions/checkout@v4
+      - if: env.APPLE_DEVELOPMENT_TEAM != ''
+        uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: dtolnay/rust-toolchain@stable
+      - if: env.APPLE_DEVELOPMENT_TEAM != ''
+        uses: dtolnay/rust-toolchain@stable
         with: { targets: 'aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios' }
-      - uses: swatinem/rust-cache@v2
+      - if: env.APPLE_DEVELOPMENT_TEAM != ''
+        uses: swatinem/rust-cache@v2
         with: { workspaces: src-tauri }
-      - run: npm install
-      - run: npx tauri icon app-icon.png
-      - name: Init iOS project (once)
+      - if: env.APPLE_DEVELOPMENT_TEAM != ''
+        run: npm install
+      - if: env.APPLE_DEVELOPMENT_TEAM != ''
+        run: npx tauri icon app-icon.png
+      - if: env.APPLE_DEVELOPMENT_TEAM != ''
+        name: Init iOS project (once)
         run: '[ -d src-tauri/gen/apple ] || npx tauri ios init'
-      - run: npx tauri ios build --export-method debugging
+      - if: env.APPLE_DEVELOPMENT_TEAM != ''
+        run: npx tauri ios build --export-method debugging
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: env.APPLE_DEVELOPMENT_TEAM != ''
         with:
           name: HyPen-iOS
           path: src-tauri/gen/apple/build/**/*.ipa
