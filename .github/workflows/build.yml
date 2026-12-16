@@ -5,20 +5,32 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Every job below needs the same two things before `flutter build` can
-# run: the Hunspell dictionary (so offline spellcheck isn't empty) and
-# the flutter_rust_bridge-generated Dart bindings (so the screens'
-# `rust_lib_hypen` import resolves). Both happen here, in CI, on every
-# push — nothing to prepare locally.
+# This repo only commits the platform-agnostic parts (lib/, pubspec.yaml,
+# the Rust workspace). The native android/ios/windows/linux project
+# folders are NOT committed -- `flutter create .` below generates them
+# fresh every run, then flutter_launcher_icons/flutter_native_splash
+# apply the real icon and splash screen into whatever it generated.
+# This is a standard pattern for keeping a repo free of generated
+# native-project churn; the trade-off is that native folder content
+# never carries hand-edits between runs (there aren't any to lose here).
 
 jobs:
   android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-stable@stable
+      - uses: dtolnay/rust-toolchain@stable
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
+      - name: Scaffold native platform folders
+        run: flutter create . --platforms=android --org com.hypen.app --project-name hypen
+        working-directory: app
+      - run: flutter pub get
+        working-directory: app
+      - run: dart run flutter_launcher_icons
+        working-directory: app
+      - run: dart run flutter_native_splash:create
+        working-directory: app
       - name: Fetch spellcheck dictionary
         run: |
           mkdir -p app/assets/dictionaries
@@ -36,10 +48,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-stable@stable
+      - uses: dtolnay/rust-toolchain@stable
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev
+      - name: Scaffold native platform folders
+        run: flutter create . --platforms=linux --org com.hypen.app --project-name hypen
+        working-directory: app
+      - run: flutter pub get
+        working-directory: app
       - name: Fetch spellcheck dictionary
         run: |
           mkdir -p app/assets/dictionaries
@@ -57,9 +74,18 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-stable@stable
+      - uses: dtolnay/rust-toolchain@stable
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
+      - name: Scaffold native platform folders
+        run: flutter create . --platforms=windows --org com.hypen.app --project-name hypen
+        working-directory: app
+      - run: flutter pub get
+        working-directory: app
+      - run: dart run flutter_launcher_icons
+        working-directory: app
+      - run: dart run flutter_native_splash:create
+        working-directory: app
       - name: Fetch spellcheck dictionary
         shell: pwsh
         run: |
@@ -78,9 +104,18 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-stable@stable
+      - uses: dtolnay/rust-toolchain@stable
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
+      - name: Scaffold native platform folders
+        run: flutter create . --platforms=ios --org com.hypen.app --project-name hypen
+        working-directory: app
+      - run: flutter pub get
+        working-directory: app
+      - run: dart run flutter_launcher_icons
+        working-directory: app
+      - run: dart run flutter_native_splash:create
+        working-directory: app
       - name: Fetch spellcheck dictionary
         run: |
           mkdir -p app/assets/dictionaries
@@ -89,6 +124,10 @@ jobs:
       - run: cargo install flutter_rust_bridge_codegen
       - run: flutter_rust_bridge_codegen generate
         working-directory: app
+      # --no-codesign: a real signed build needs your Apple Developer
+      # account and certificates, which can't live in this repo. This
+      # produces an unsigned .app for CI verification; TestFlight/App
+      # Store submission is a manual step on your end with Xcode.
       - run: flutter build ios --release --no-codesign
         working-directory: app
       - uses: actions/upload-artifact@v4

@@ -5,18 +5,96 @@
 //! ".doc"/".word" in the brief both mean this same .docx writer --
 //! the legacy binary .doc format has no good pure-Rust writer, and
 //! every modern "Word" install opens .docx natively.
+//!
+//! The editor's formatting toolbar writes Markdown-style markers
+//! (**bold**, *italic*, "# " headings, "- " bullets) directly into the
+//! plain-text chapter body -- see app/lib/services/markdown_format.dart.
+//! `parse_inline` below is the Rust-side mirror of that same marker set,
+//! so what you see in the editor's preview is what comes out in the
+//! exported file.
 
 use docx_rs::{Docx, Paragraph, Run, RunFonts};
 use hypen_core::Project;
 use printpdf::{BuiltinFont, Mm, PdfDocument};
 use std::io::Write;
 
+/// One run of text with the formatting the markers imply.
+struct Span {
+    text: String,
+    bold: bool,
+    italic: bool,
+}
+
+enum Line {
+    Heading(Vec<Span>),
+    Bullet(Vec<Span>),
+    Paragraph(Vec<Span>),
+}
+
+fn parse_inline(text: &str) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut rest = text;
+    loop {
+        let bold_pos = rest.find("**");
+        let italic_pos = rest.find('*');
+        match (bold_pos, italic_pos) {
+            (Some(b), Some(i)) if b == i => {
+                // "**" matched first at this position -- treat as bold.
+                let (before, after) = rest.split_at(b);
+                if !before.is_empty() {
+                    spans.push(Span { text: before.to_string(), bold: false, italic: false });
+                }
+                let after = &after[2..];
+                if let Some(end) = after.find("**") {
+                    spans.push(Span { text: after[..end].to_string(), bold: true, italic: false });
+                    rest = &after[end + 2..];
+                } else {
+                    spans.push(Span { text: format!("**{after}"), bold: false, italic: false });
+                    rest = "";
+                }
+            }
+            (_, Some(i)) => {
+                let (before, after) = rest.split_at(i);
+                if !before.is_empty() {
+                    spans.push(Span { text: before.to_string(), bold: false, italic: false });
+                }
+                let after = &after[1..];
+                if let Some(end) = after.find('*') {
+                    spans.push(Span { text: after[..end].to_string(), bold: false, italic: true });
+                    rest = &after[end + 1..];
+                } else {
+                    spans.push(Span { text: format!("*{after}"), bold: false, italic: false });
+                    rest = "";
+                }
+            }
+            _ => {
+                if !rest.is_empty() {
+                    spans.push(Span { text: rest.to_string(), bold: false, italic: false });
+                }
+                break;
+            }
+        }
+        if rest.is_empty() {
+            break;
+        }
+    }
+    spans
+}
+
+fn parse_line(line: &str) -> Line {
+    if let Some(stripped) = line.strip_prefix("# ") {
+        Line::Heading(parse_inline(stripped))
+    } else if let Some(stripped) = line.strip_prefix("- ") {
+        Line::Bullet(parse_inline(stripped))
+    } else {
+        Line::Paragraph(parse_inline(line))
+    }
+}
+
 pub fn to_docx(project: &Project, out_path: &str) -> std::io::Result<()> {
     let mut docx = Docx::new();
     docx = docx.add_paragraph(
-        Paragraph::new()
-            .add_run(Run::new().add_text(&project.title).size(48).bold())
-            .page_break_before(false),
+        Paragraph::new().add_run(Run::new().add_text(&project.title).size(48).bold()),
     );
 
     for chapter in &project.chapters {
@@ -29,8 +107,28 @@ pub fn to_docx(project: &Project, out_path: &str) -> std::io::Result<()> {
                     .fonts(RunFonts::new().ascii("Georgia")),
             ),
         );
-        for line in chapter.text().lines() {
-            docx = docx.add_paragraph(Paragraph::new().add_run(Run::new().add_text(line)));
+        for raw_line in chapter.text().lines() {
+            let line = parse_line(raw_line);
+            let (spans, prefix, size) = match &line {
+                Line::Heading(s) => (s, "", 28u32),
+                Line::Bullet(s) => (s, "\u{2022} ", 24u32),
+                Line::Paragraph(s) => (s, "", 24u32),
+            };
+            let mut paragraph = Paragraph::new();
+            if !prefix.is_empty() {
+                paragraph = paragraph.add_run(Run::new().add_text(prefix).size(size));
+            }
+            for span in spans {
+                let mut run = Run::new().add_text(&span.text).size(size);
+                if span.bold {
+                    run = run.bold();
+                }
+                if span.italic {
+                    run = run.italic();
+                }
+                paragraph = paragraph.add_run(run);
+            }
+            docx = docx.add_paragraph(paragraph);
         }
     }
 
@@ -48,9 +146,11 @@ const LINE_HEIGHT_MM: f64 = 6.0;
 const CHARS_PER_LINE: usize = 90; // rough monospace-equivalent wrap width
 
 /// Minimal but real pagination: wrap each paragraph to CHARS_PER_LINE,
-/// start a new page when the cursor runs past the bottom margin. No
-/// kerning-aware wrapping yet -- good enough for a draft export, not
-/// a typeset one.
+/// start a new page when the cursor runs past the bottom margin. Bold/
+/// italic markers affect font *size* (headings) but printpdf's built-in
+/// fonts don't give us an easy bold/italic variant switch per span, so
+/// inline bold/italic render as the same weight here -- a real variant
+/// swap (TimesRomanBold, etc.) is a good follow-up, flagged in README.
 pub fn to_pdf(project: &Project, out_path: &str) -> std::io::Result<()> {
     let (doc, page1, layer1) = PdfDocument::new(
         &project.title,
@@ -89,9 +189,16 @@ pub fn to_pdf(project: &Project, out_path: &str) -> std::io::Result<()> {
     for chapter in &project.chapters {
         write_line(&doc, &mut page, &mut layer, &mut y, &chapter.title, 16.0);
         y -= LINE_HEIGHT_MM / 2.0;
-        for paragraph in chapter.text().lines() {
-            for wrapped in wrap(paragraph, CHARS_PER_LINE) {
-                write_line(&doc, &mut page, &mut layer, &mut y, &wrapped, FONT_SIZE);
+        for raw_line in chapter.text().lines() {
+            let line = parse_line(raw_line);
+            let (plain, size, prefix): (String, f64, &str) = match &line {
+                Line::Heading(spans) => (join_spans(spans), 16.0, ""),
+                Line::Bullet(spans) => (join_spans(spans), FONT_SIZE, "\u{2022} "),
+                Line::Paragraph(spans) => (join_spans(spans), FONT_SIZE, ""),
+            };
+            let full = format!("{prefix}{plain}");
+            for wrapped in wrap(&full, CHARS_PER_LINE) {
+                write_line(&doc, &mut page, &mut layer, &mut y, &wrapped, size);
             }
         }
         y -= LINE_HEIGHT_MM;
@@ -102,6 +209,10 @@ pub fn to_pdf(project: &Project, out_path: &str) -> std::io::Result<()> {
     doc.save(&mut writer)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
     writer.flush()
+}
+
+fn join_spans(spans: &[Span]) -> String {
+    spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("")
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -125,6 +236,40 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
+/// Royal Road's own editor expects plain prose, so markers are stripped
+/// back out rather than pasted in literally.
 pub fn to_royalroad_paste(project: &Project, chapter_index: usize) -> String {
-    project.chapters[chapter_index].text()
+    project.chapters[chapter_index]
+        .text()
+        .lines()
+        .map(|line| join_spans(&parse_line(line).into_spans()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl Line {
+    fn into_spans(self) -> Vec<Span> {
+        match self {
+            Line::Heading(s) | Line::Bullet(s) | Line::Paragraph(s) => s,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_bold_and_italic() {
+        let spans = parse_inline("plain **bold** and *italic* text");
+        assert!(spans.iter().any(|s| s.bold && s.text == "bold"));
+        assert!(spans.iter().any(|s| s.italic && s.text == "italic"));
+    }
+
+    #[test]
+    fn parses_heading_and_bullet_lines() {
+        assert!(matches!(parse_line("# Chapter One"), Line::Heading(_)));
+        assert!(matches!(parse_line("- a thread"), Line::Bullet(_)));
+        assert!(matches!(parse_line("plain text"), Line::Paragraph(_)));
+    }
 }

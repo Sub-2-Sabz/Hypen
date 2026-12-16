@@ -21,8 +21,33 @@ dependencies:
 
 dev_dependencies:
   flutter_lints: ^4.0.0
+  # Apply real app icons / a splash screen to the native folders CI
+  # generates via `flutter create .` — see .github/workflows/build.yml.
+  flutter_launcher_icons: ^0.14.1
+  flutter_native_splash: ^2.4.1
 
 flutter:
   uses-material-design: true
   assets:
     - assets/dictionaries/
+    - assets/icon/
+
+# Source art is assets/icon/icon.png (upscaled from the provided 192x192
+# logo — a higher-resolution source would sharpen the largest icon
+# sizes). adaptive_icon_foreground is padded so Android's launcher mask
+# shapes (circle/squircle/etc.) don't clip the artwork.
+flutter_launcher_icons:
+  android: true
+  ios: true
+  windows:
+    generate: true
+  image_path: "assets/icon/icon.png"
+  adaptive_icon_background: "#3A5A40"
+  adaptive_icon_foreground: "assets/icon/icon_foreground.png"
+
+flutter_native_splash:
+  color: "#3A5A40"
+  image: "assets/icon/icon_foreground.png"
+  android_12:
+    image: "assets/icon/icon_foreground.png"
+    color: "#3A5A40"

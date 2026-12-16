@@ -6,19 +6,31 @@ no server to run or pay for.
 
 ## Your workflow: push, GitHub Actions does the rest
 
-Push this repo to GitHub and `.github/workflows/build.yml` builds all 4
-platforms on its own — fetches the spellcheck dictionary, generates the
-Flutter↔Rust bindings, compiles the Rust core, and builds the app, then
-uploads each platform's build as a workflow artifact. You don't need a
-local Rust/Flutter toolchain for any of that.
+Push this repo to GitHub and `.github/workflows/build.yml` does everything:
+scaffolds the native Android/iOS/Windows/Linux project folders (not
+committed to this repo — generated fresh every run via `flutter create .`),
+applies the real app icon + splash screen to them, fetches the spellcheck
+dictionary, generates the Flutter↔Rust bindings, compiles the Rust core,
+builds the app, and uploads each platform's build as a workflow artifact.
+No local Rust/Flutter toolchain needed for any of it.
 
-The one thing *I* can't do for you from here: I have no compiler or
-network in this sandbox, so none of this code has actually built yet.
-That means the first push or two may hit genuine compile errors —
-mismatched crate APIs, mainly (see "Confidence levels" below for where
-those are most likely). That's not an extra step for *you* — it's CI
-doing exactly its job. When a build fails, open the failing job's log
-and paste me the error; I'll fix the code, you push again.
+## What "release-ready" honestly means here
+
+I finished every feature that's purely code. I could **not** finish the
+parts of "release-ready" that require things outside this sandbox:
+
+- **iOS**: builds unsigned (`--no-codesign`). A real App Store build needs
+  your Apple Developer account, certificates, and Xcode on your end —
+  nothing I can generate.
+- **No device testing**: nothing here has run on an actual phone, and I
+  have no compiler in this sandbox either, so nothing has even compiled.
+  Expect the first few pushes to surface real build errors (see
+  "Confidence levels" below for where to look first).
+- **No store packaging**: no Play Store listing, no privacy policy, no
+  signing keys. Those are account-level steps only you can do.
+
+What *is* done: every feature from the original brief is implemented in
+code (see below), not stubbed.
 
 ## Architecture
 
@@ -30,30 +42,41 @@ and paste me the error; I'll fix the code, you push again.
   - `hypen-sync` — peer-to-peer collaboration (`libp2p`: mDNS discovery +
     gossipsub per project-id). No central server.
   - `hypen-ai` — bring-your-own-key AI assistant (Gemini + OpenAI), real
-    HTTP calls, JSON-parsed into issues the editor can render.
+    HTTP calls, JSON-parsed into issues. The editor calls this
+    automatically after 8s of idle typing (not just on tap) — the "live
+    suggestions" from the brief.
   - `hypen-autocorrect` — offline spellcheck (Hunspell dictionary) +
     smart-quote/em-dash/ellipsis autoformat. Always on, no key needed.
-  - `hypen-export` — `.docx` / `.pdf` writers, plus plain-text formatting
-    for pasting into Royal Road's own chapter editor (no automated
-    posting — Royal Road has no upload API).
+  - `hypen-export` — `.docx` / `.pdf` writers that understand the
+    editor's Markdown-style formatting markers (bold/italic/headings/
+    bullets) and render them as real formatting, not literal asterisks.
+    Plus plain-text formatting for Royal Road's own chapter editor (no
+    automated posting — Royal Road has no upload API).
   - `hypen-bridge` — the thin FFI surface Flutter calls, plus the p2p
     session registry.
-- **Flutter screens**: Home (chapter list) → Editor, Planner, Export,
-  Settings (AI keys). Settings is the *only* place a key is entered;
-  `hypen-ai` never has a key of its own.
-- **CI/CD**: see above — this is the whole build story, by design.
+- **Flutter screens**: Home (chapter list) → Editor (with a Bold/Italic/
+  Heading/Bullet toolbar and a read-mode preview), Planner (Outline /
+  Characters / Plot Threads tabs), Export, Settings (AI keys — the
+  *only* place a key is entered; `hypen-ai` never has one of its own).
+- **App icon / splash**: generated from the provided logo via
+  `flutter_launcher_icons` / `flutter_native_splash`, applied in CI right
+  after the native folders are scaffolded (source is only 192x192, so the
+  largest icon sizes won't be perfectly crisp — a higher-res source logo
+  would fix that).
 
 ## Confidence levels (where to look first if a CI build fails)
 
-- **High**: `hypen-core`, `hypen-autocorrect` (has unit tests), the
-  Flutter screens' Dart logic, `hypen-ai`'s JSON parsing (has unit
-  tests) — stable, simple APIs.
-- **Medium**: `hypen-ai`'s actual HTTP request shapes (Gemini/OpenAI do
-  change these), `hypen-export`'s `docx-rs`/`printpdf` calls
-  (builder-pattern APIs that shift between crate versions).
+- **High**: `hypen-core`, `hypen-autocorrect` (unit tests), `hypen-ai`'s
+  JSON parsing (unit tests), `hypen-export`'s marker parsing (unit
+  tests), the Flutter screens' Dart logic.
+- **Medium**: `hypen-ai`'s HTTP request shapes (providers change these),
+  `hypen-export`'s `docx-rs`/`printpdf` calls (builder-pattern APIs that
+  shift between crate versions), the `flutter create .` / icon-generation
+  CI steps (standard pattern, but unverified in this repo specifically).
 - **Lowest**: `hypen-sync`'s libp2p swarm — the `NetworkBehaviour` derive,
   event matching, and `SwarmBuilder` chain are the most version-sensitive
-  code here. If one job keeps failing, it's probably this one.
+  code here. If one job keeps failing after the others go green, it's
+  probably this one.
 
 ## Known gaps (not done, not pretending otherwise)
 
@@ -62,15 +85,20 @@ and paste me the error; I'll fix the code, you push again.
   Functionally fine, less efficient; a good "Speed" follow-up.
 - `hypen-sync` has no NAT traversal / relay for peers off the same LAN —
   only mDNS discovery.
-- No app icon wiring, no splash screen, no store packaging/signing.
-- Material 3 visuals are default seed-color theming, not a custom design
-  pass against the logo beyond the seed color.
-- No tests for the Flutter side or for `hypen-sync`/`hypen-export`.
+- No inline comments or track-changes (true Google Docs features) — v1
+  scope landed on formatting + planner instead; worth revisiting if you
+  want those specifically.
+- PDF export: bold/italic affect heading *size* but not font weight/slant
+  (printpdf's builtin fonts don't make a bold variant swap trivial) —
+  docx export does render true bold/italic.
+- No tests for the Flutter side or for `hypen-sync`/`hypen-export`'s
+  actual file output (only the marker-parsing logic is tested).
 
-## Next steps, in priority order (Feature > Looks > Speed)
+## Next steps, in priority order
 
-1. Push, watch the 4 jobs in the Actions tab, fix whatever fails (bring
-   me the log).
-2. Two-device test of `hypen-sync` once it builds — riskiest unverified piece.
-3. Visual polish pass — custom Material 3 tokens pulled from the logo,
-   not just its seed color.
+1. Push, watch all 4 jobs in the Actions tab, send me the log for
+   whichever fails first.
+2. Once Android/Linux/Windows build clean, two-device test of
+   `hypen-sync` — the riskiest unverified piece.
+3. iOS: once it builds unsigned in CI, open it in Xcode on your end to
+   sign and run on a real device.
