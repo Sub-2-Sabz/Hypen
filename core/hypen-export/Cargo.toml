@@ -1,0 +1,9 @@
+[package]
+name = "hypen-export"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hypen-core = { path = "../hypen-core" }
+docx-rs = "0.4"
+printpdf = "0.7"

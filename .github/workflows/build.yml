@@ -3,105 +3,93 @@ name: Build HyPen
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
-jobs:
-  desktop:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Linux, os: ubuntu-22.04 }
-          - { name: Windows, os: windows-latest }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
-      - name: Linux system packages
-        if: matrix.os == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-      - run: npm install
-      - run: npx tauri icon app-icon.png
-      - run: npm run tauri build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HyPen-${{ matrix.name }}
-          path: |
-            src-tauri/target/release/bundle/**/*.deb
-            src-tauri/target/release/bundle/**/*.AppImage
-            src-tauri/target/release/bundle/**/*.rpm
-            src-tauri/target/release/bundle/**/*.msi
-            src-tauri/target/release/bundle/**/*-setup.exe
+# Every job below needs the same two things before `flutter build` can
+# run: the Hunspell dictionary (so offline spellcheck isn't empty) and
+# the flutter_rust_bridge-generated Dart bindings (so the screens'
+# `rust_lib_hypen` import resolves). Both happen here, in CI, on every
+# push — nothing to prepare locally.
 
+jobs:
   android:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: 'aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android' }
-      - uses: swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
-      - name: NDK (runner already ships the Android SDK)
+      - uses: dtolnay/rust-stable@stable
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - name: Fetch spellcheck dictionary
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          if [ -z "$ANDROID_NDK_LATEST_HOME" ]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973"; echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> $GITHUB_ENV; else echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV; fi
-      - run: npm install
-      - run: npx tauri icon app-icon.png
-      - name: Init Android project (once)
-        run: '[ -d src-tauri/gen/android ] || npx tauri android init'
-      # Debug-signed so the APK installs directly. For Play Store releases add a keystore.
-      - run: npx tauri android build --apk --debug
+          mkdir -p app/assets/dictionaries
+          curl -sSL -o app/assets/dictionaries/en_US.aff https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.aff
+          curl -sSL -o app/assets/dictionaries/en_US.dic https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.dic
+      - run: cargo install flutter_rust_bridge_codegen
+      - run: flutter_rust_bridge_codegen generate
+        working-directory: app
+      - run: flutter build apk --release
+        working-directory: app
       - uses: actions/upload-artifact@v4
-        with:
-          name: HyPen-Android
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+        with: { name: hypen-android, path: app/build/app/outputs/flutter-apk/*.apk }
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-stable@stable
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev
+      - name: Fetch spellcheck dictionary
+        run: |
+          mkdir -p app/assets/dictionaries
+          curl -sSL -o app/assets/dictionaries/en_US.aff https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.aff
+          curl -sSL -o app/assets/dictionaries/en_US.dic https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.dic
+      - run: cargo install flutter_rust_bridge_codegen
+      - run: flutter_rust_bridge_codegen generate
+        working-directory: app
+      - run: flutter build linux --release
+        working-directory: app
+      - uses: actions/upload-artifact@v4
+        with: { name: hypen-linux, path: app/build/linux/x64/release/bundle }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-stable@stable
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - name: Fetch spellcheck dictionary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path app/assets/dictionaries
+          Invoke-WebRequest -Uri https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.aff -OutFile app/assets/dictionaries/en_US.aff
+          Invoke-WebRequest -Uri https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.dic -OutFile app/assets/dictionaries/en_US.dic
+      - run: cargo install flutter_rust_bridge_codegen
+      - run: flutter_rust_bridge_codegen generate
+        working-directory: app
+      - run: flutter build windows --release
+        working-directory: app
+      - uses: actions/upload-artifact@v4
+        with: { name: hypen-windows, path: app/build/windows/x64/runner/Release }
 
   ios:
     runs-on: macos-latest
-    continue-on-error: true # needs Apple signing secrets, see README
-    env:
-      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
     steps:
-      - name: Skip notice
-        if: env.APPLE_DEVELOPMENT_TEAM == ''
-        run: echo "Set the APPLE_DEVELOPMENT_TEAM secret to build iOS. Skipping."
-
-      - if: env.APPLE_DEVELOPMENT_TEAM != ''
-        uses: actions/checkout@v4
-      - if: env.APPLE_DEVELOPMENT_TEAM != ''
-        uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - if: env.APPLE_DEVELOPMENT_TEAM != ''
-        uses: dtolnay/rust-toolchain@stable
-        with: { targets: 'aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios' }
-      - if: env.APPLE_DEVELOPMENT_TEAM != ''
-        uses: swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
-      - if: env.APPLE_DEVELOPMENT_TEAM != ''
-        run: npm install
-      - if: env.APPLE_DEVELOPMENT_TEAM != ''
-        run: npx tauri icon app-icon.png
-      - if: env.APPLE_DEVELOPMENT_TEAM != ''
-        name: Init iOS project (once)
-        run: '[ -d src-tauri/gen/apple ] || npx tauri ios init'
-      - if: env.APPLE_DEVELOPMENT_TEAM != ''
-        run: npx tauri ios build --export-method debugging
-        env:
-          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-stable@stable
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - name: Fetch spellcheck dictionary
+        run: |
+          mkdir -p app/assets/dictionaries
+          curl -sSL -o app/assets/dictionaries/en_US.aff https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.aff
+          curl -sSL -o app/assets/dictionaries/en_US.dic https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.dic
+      - run: cargo install flutter_rust_bridge_codegen
+      - run: flutter_rust_bridge_codegen generate
+        working-directory: app
+      - run: flutter build ios --release --no-codesign
+        working-directory: app
       - uses: actions/upload-artifact@v4
-        if: env.APPLE_DEVELOPMENT_TEAM != ''
-        with:
-          name: HyPen-iOS
-          path: src-tauri/gen/apple/build/**/*.ipa
+        with: { name: hypen-ios, path: app/build/ios/iphoneos }

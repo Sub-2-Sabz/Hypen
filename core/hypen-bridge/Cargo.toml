@@ -1,0 +1,16 @@
+[package]
+name = "hypen-bridge"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+hypen-core = { path = "../hypen-core" }
+hypen-sync = { path = "../hypen-sync" }
+hypen-ai = { path = "../hypen-ai" }
+hypen-autocorrect = { path = "../hypen-autocorrect" }
+hypen-export = { path = "../hypen-export" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+flutter_rust_bridge = "2"

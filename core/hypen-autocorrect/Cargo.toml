@@ -1,0 +1,10 @@
+[package]
+name = "hypen-autocorrect"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hypen-core = { path = "../hypen-core" }
+# Pure-Rust Hunspell-dictionary reader — no C bindings, so it's trivial
+# to cross-compile for Android/iOS alongside the rest of the Rust core.
+spellbook = "0.1"

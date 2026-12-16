@@ -1,0 +1,10 @@
+[package]
+name = "hypen-sync"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hypen-core = { path = "../hypen-core" }
+libp2p = { version = "0.53", features = ["tcp", "noise", "yamux", "mdns", "gossipsub", "tokio", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+futures = "0.3"

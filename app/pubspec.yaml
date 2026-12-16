@@ -1,0 +1,28 @@
+name: hypen
+description: HyPen — a novel writing app with a Rust core.
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_rust_bridge: ^2.0.0
+  rust_lib_hypen:
+    path: ./rust_builder
+  url_launcher: ^6.2.0
+  file_picker: ^8.0.0
+  # Stores the user's own AI key (Keychain/Keystore) — HyPen never ships
+  # or syncs a key of its own.
+  flutter_secure_storage: ^9.0.0
+  path_provider: ^2.1.0
+
+dev_dependencies:
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/dictionaries/

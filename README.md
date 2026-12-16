@@ -1,30 +1,76 @@
 # HyPen
 
-A novel-writing studio. Rust core (Tauri 2), Material 3 UI, one codebase for Windows, Linux, Android and iOS.
+A novel writing app: Material 3 UI, Google-Docs-level editing, an AI writing
+assistant, Royal Road export, and peer-to-peer real-time collaboration —
+no server to run or pay for.
 
-## What is in it
+## Your workflow: push, GitHub Actions does the rest
 
-- **Editor**: Docs-style rich text (fonts, sizes, colours, highlight, alignment, line spacing, lists, checklists, tables, images, links, quotes, scene breaks, find & replace, print, version history), page view, word goal tracking.
-- **Autocorrect**: ~300 typo and contraction fixes, sentence-start capitalisation that understands dialogue tags, accidental-caps repair, your own pairs in Settings. Runs in Rust on each word boundary; Ctrl+Z undoes a correction.
-- **Auto-format**: smart quotes, em dashes, ellipses, spacing, applied live (Typography) and as a one-click whole-chapter pass.
-- **AI assistant** (bring your own key: Anthropic, OpenAI, Gemini, OpenRouter, or any OpenAI-compatible URL): ghost-text continuation (Tab to accept), live warnings for plot holes, continuity, character and timeline slips plus grammar fixes with one-click apply, selection tools, chat, and per-chapter memory summaries. It reads your planner (synopsis, characters, world, beats) as context.
-- **Planner**: synopsis, daily/total goals, 14-day chart, beat board with AI outline, characters, world notes, tasks.
-- **Export**: .docx, .doc (RTF Word opens), .pdf, .rtf, .html, .md, .txt. Import .docx/.txt/.html (split into chapters at Heading 1).
-- **Royal Road**: sign in inside the app, pick a fiction, post chapters as drafts or published.
+Push this repo to GitHub and `.github/workflows/build.yml` builds all 4
+platforms on its own — fetches the spellcheck dictionary, generates the
+Flutter↔Rust bindings, compiles the Rust core, and builds the app, then
+uploads each platform's build as a workflow artifact. You don't need a
+local Rust/Flutter toolchain for any of that.
 
-## Build with GitHub
+The one thing *I* can't do for you from here: I have no compiler or
+network in this sandbox, so none of this code has actually built yet.
+That means the first push or two may hit genuine compile errors —
+mismatched crate APIs, mainly (see "Confidence levels" below for where
+those are most likely). That's not an extra step for *you* — it's CI
+doing exactly its job. When a build fails, open the failing job's log
+and paste me the error; I'll fix the code, you push again.
 
-1. Create a repo, push this folder to `main`.
-2. Actions → *Build HyPen* runs on push. Artifacts: Linux (.deb/.AppImage/.rpm), Windows (.msi/.exe), Android (debug APK), iOS.
-3. iOS needs an Apple developer team: add the secret `APPLE_DEVELOPMENT_TEAM` (and signing setup). The job is allowed to fail until then.
-4. Android release builds for the Play Store need a keystore; the workflow builds an installable debug APK.
+## Architecture
 
-Local: `npm install`, then `npm run tauri dev` (Rust + Node 20+ required). `npm run dev` runs the UI alone in a browser with localStorage.
+- **UI shell**: Flutter (Material 3), Android/iOS/Windows/Linux from one codebase.
+- **Core logic**: Rust, exposed to Flutter via `flutter_rust_bridge`.
+  - `hypen-core` — document model. Chapters are CRDTs (`yrs`); `Project`
+    saves/loads as one JSON file (chapters' CRDT state, base64'd) — that
+    file is what you'd sync via Drive/GitHub.
+  - `hypen-sync` — peer-to-peer collaboration (`libp2p`: mDNS discovery +
+    gossipsub per project-id). No central server.
+  - `hypen-ai` — bring-your-own-key AI assistant (Gemini + OpenAI), real
+    HTTP calls, JSON-parsed into issues the editor can render.
+  - `hypen-autocorrect` — offline spellcheck (Hunspell dictionary) +
+    smart-quote/em-dash/ellipsis autoformat. Always on, no key needed.
+  - `hypen-export` — `.docx` / `.pdf` writers, plus plain-text formatting
+    for pasting into Royal Road's own chapter editor (no automated
+    posting — Royal Road has no upload API).
+  - `hypen-bridge` — the thin FFI surface Flutter calls, plus the p2p
+    session registry.
+- **Flutter screens**: Home (chapter list) → Editor, Planner, Export,
+  Settings (AI keys). Settings is the *only* place a key is entered;
+  `hypen-ai` never has a key of its own.
+- **CI/CD**: see above — this is the whole build story, by design.
 
-## Known limits
+## Confidence levels (where to look first if a CI build fails)
 
-- Royal Road has no public API. Posting replays the site's own forms; field names are constants at the top of `src-tauri/src/royalroad.rs`. If the site changes or shows a bot check, adjust them (or the Cloudflare check may block sign-in).
-- PDF export uses built-in Latin fonts (typographic quotes become plain). For other scripts use Print → Save as PDF.
-- API keys are stored in the app data folder as plain JSON, not the OS keychain.
-- Not yet: real-time collaboration, comments/suggesting mode, EPUB export.
-- `.word` is not a real file format; "Word" exports as .docx.
+- **High**: `hypen-core`, `hypen-autocorrect` (has unit tests), the
+  Flutter screens' Dart logic, `hypen-ai`'s JSON parsing (has unit
+  tests) — stable, simple APIs.
+- **Medium**: `hypen-ai`'s actual HTTP request shapes (Gemini/OpenAI do
+  change these), `hypen-export`'s `docx-rs`/`printpdf` calls
+  (builder-pattern APIs that shift between crate versions).
+- **Lowest**: `hypen-sync`'s libp2p swarm — the `NetworkBehaviour` derive,
+  event matching, and `SwarmBuilder` chain are the most version-sensitive
+  code here. If one job keeps failing, it's probably this one.
+
+## Known gaps (not done, not pretending otherwise)
+
+- No fine-grained CRDT diffing — `set_chapter_text` replaces the whole
+  body each debounce tick rather than computing a minimal insert/delete.
+  Functionally fine, less efficient; a good "Speed" follow-up.
+- `hypen-sync` has no NAT traversal / relay for peers off the same LAN —
+  only mDNS discovery.
+- No app icon wiring, no splash screen, no store packaging/signing.
+- Material 3 visuals are default seed-color theming, not a custom design
+  pass against the logo beyond the seed color.
+- No tests for the Flutter side or for `hypen-sync`/`hypen-export`.
+
+## Next steps, in priority order (Feature > Looks > Speed)
+
+1. Push, watch the 4 jobs in the Actions tab, fix whatever fails (bring
+   me the log).
+2. Two-device test of `hypen-sync` once it builds — riskiest unverified piece.
+3. Visual polish pass — custom Material 3 tokens pulled from the logo,
+   not just its seed color.
