@@ -4,7 +4,10 @@
 //! locally, autocorrected, diffed for exports, and merged over p2p sync
 //! without a separate "collab mode". One document format everywhere.
 
-use yrs::{Doc, Text, Transact};
+// GetString and ReadTxn are traits whose methods (get_string,
+// encode_state_as_update_v1) only resolve when the trait itself is in
+// scope -- yrs 0.18's compiler errors point at exactly this fix.
+use yrs::{Doc, GetString, ReadTxn, Text, Transact};
 
 mod issues;
 pub use issues::{IssueKind, TextIssue};

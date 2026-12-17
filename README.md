@@ -36,6 +36,19 @@ No local Rust/Flutter toolchain needed for any of it.
   those to match exactly, and a mismatch would've compiled fine but
   failed to load at runtime with no error pointing back here. Renamed
   the package pre-emptively.
+- Push 4: two real bugs, both now past `pub get` and into the actual
+  Rust compile — genuine progress. (1) `flutter_rust_bridge_codegen
+  generate` needs the `cargo-expand` subcommand, which was never
+  installed in CI — it warned rather than hard-failing, but the job
+  still hit real compile errors downstream, so fixed by installing it
+  alongside `flutter_rust_bridge_codegen`. (2) `hypen-core` failed to
+  compile: `get_string` and `encode_state_as_update_v1` are real methods
+  on yrs 0.18 (confirmed by the compiler itself, which named the exact
+  resolved version), just behind the `GetString`/`ReadTxn` traits that
+  weren't imported. Fixed both imports. Cargo stops a workspace build at
+  the first crate that fails, so `hypen-sync`/`hypen-ai`/`hypen-export`
+  haven't been compiled even once yet — expect more rounds, especially
+  in `hypen-sync` per the confidence notes below.
 
 ## What "release-ready" honestly means here
 

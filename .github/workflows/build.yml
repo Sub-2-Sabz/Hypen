@@ -29,7 +29,7 @@ jobs:
       - name: Scaffold native platform folders
         run: flutter create . --platforms=android --org com.hypen.app --project-name hypen
         working-directory: app
-      - run: cargo install flutter_rust_bridge_codegen
+      - run: cargo install flutter_rust_bridge_codegen cargo-expand
       - name: Integrate Rust crate into Flutter project
         run: flutter_rust_bridge_codegen integrate --rust-crate-dir ../core/hypen-bridge --rust-crate-name rust_lib_hypen
         working-directory: app
@@ -62,7 +62,7 @@ jobs:
       - name: Scaffold native platform folders
         run: flutter create . --platforms=linux --org com.hypen.app --project-name hypen
         working-directory: app
-      - run: cargo install flutter_rust_bridge_codegen
+      - run: cargo install flutter_rust_bridge_codegen cargo-expand
       - name: Integrate Rust crate into Flutter project
         run: flutter_rust_bridge_codegen integrate --rust-crate-dir ../core/hypen-bridge --rust-crate-name rust_lib_hypen
         working-directory: app
@@ -90,7 +90,7 @@ jobs:
       - name: Scaffold native platform folders
         run: flutter create . --platforms=windows --org com.hypen.app --project-name hypen
         working-directory: app
-      - run: cargo install flutter_rust_bridge_codegen
+      - run: cargo install flutter_rust_bridge_codegen cargo-expand
       - name: Integrate Rust crate into Flutter project
         run: flutter_rust_bridge_codegen integrate --rust-crate-dir ../core/hypen-bridge --rust-crate-name rust_lib_hypen
         working-directory: app
@@ -123,7 +123,7 @@ jobs:
       - name: Scaffold native platform folders
         run: flutter create . --platforms=ios --org com.hypen.app --project-name hypen
         working-directory: app
-      - run: cargo install flutter_rust_bridge_codegen
+      - run: cargo install flutter_rust_bridge_codegen cargo-expand
       - name: Integrate Rust crate into Flutter project
         run: flutter_rust_bridge_codegen integrate --rust-crate-dir ../core/hypen-bridge --rust-crate-name rust_lib_hypen
         working-directory: app
