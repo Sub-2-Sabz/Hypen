@@ -14,6 +14,18 @@ dictionary, generates the Flutter↔Rust bindings, compiles the Rust core,
 builds the app, and uploads each platform's build as a workflow artifact.
 No local Rust/Flutter toolchain needed for any of it.
 
+## Build history
+
+- Push 1: wrong GitHub Action name (`dtolnay/rust-stable` doesn't exist) — fixed, it's `dtolnay/rust-toolchain`.
+- Push 2: `flutter pub get` failed because `pubspec.yaml` declared a
+  dependency on `rust_builder/`, a folder nothing had ever created.
+  `flutter_rust_bridge_codegen generate` only *regenerates* bindings for
+  an already-integrated project — the actual one-time integration step
+  (`flutter_rust_bridge_codegen integrate`, which creates `rust_builder/`
+  and wires the pubspec dependency itself) was simply missing from the
+  workflow. Fixed: added it, in the right order, and removed the manual
+  pubspec entries so the tool owns them instead of conflicting with mine.
+
 ## What "release-ready" honestly means here
 
 I finished every feature that's purely code. I could **not** finish the
