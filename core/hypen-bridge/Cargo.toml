@@ -1,5 +1,10 @@
 [package]
-name = "hypen-bridge"
+# Must match the --rust-crate-name passed to `flutter_rust_bridge_codegen
+# integrate` in the CI workflow (rust_lib_hypen) -- cargokit's generated
+# build glue looks for a crate of exactly this name at --rust-crate-dir,
+# and names the compiled library after it. A mismatch here would build
+# fine but fail to load at runtime with no obvious error pointing here.
+name = "rust_lib_hypen"
 version = "0.1.0"
 edition = "2021"
 

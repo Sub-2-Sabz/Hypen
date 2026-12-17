@@ -24,6 +24,14 @@ dependencies:
   path_provider: ^2.1.0
 
 dev_dependencies:
+  # Standard boilerplate every `flutter create` project has — omitting it
+  # (my original authoring mistake) let something downstream in the
+  # create/integrate toolchain insert a broken bare `flutter_test:` entry
+  # instead, which `pub get` then tried to resolve from pub.dev (it isn't
+  # there — flutter_test only exists via the SDK). Declaring it correctly
+  # here ourselves pre-empts whatever was inserting the broken one.
+  flutter_test:
+    sdk: flutter
   flutter_lints: ^4.0.0
   # Apply real app icons / a splash screen to the native folders CI
   # generates via `flutter create .` — see .github/workflows/build.yml.

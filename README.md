@@ -25,6 +25,17 @@ No local Rust/Flutter toolchain needed for any of it.
   and wires the pubspec dependency itself) was simply missing from the
   workflow. Fixed: added it, in the right order, and removed the manual
   pubspec entries so the tool owns them instead of conflicting with mine.
+- Push 3: `flutter pub get` failed on a bare, broken `flutter_test: any`
+  entry inserted somewhere in the `flutter create`/`integrate` chain —
+  every real Flutter project declares `flutter_test: sdk: flutter`
+  explicitly, which I'd never added when hand-authoring this pubspec.
+  Fixed by declaring it myself. While investigating, also caught a
+  separate latent bug before it could bite: `hypen-bridge`'s Cargo
+  package was still named `hypen-bridge`, not `rust_lib_hypen` as passed
+  via `--rust-crate-name` to `integrate` — cargokit's build glue expects
+  those to match exactly, and a mismatch would've compiled fine but
+  failed to load at runtime with no error pointing back here. Renamed
+  the package pre-emptively.
 
 ## What "release-ready" honestly means here
 
