@@ -15,7 +15,7 @@
 
 use docx_rs::{Docx, Paragraph, Run, RunFonts};
 use hypen_core::Project;
-use printpdf::{BuiltinFont, Mm, PdfDocument};
+use printpdf::{BuiltinFont, Mm, PdfDocument, PdfDocumentReference};
 use std::io::Write;
 
 /// One run of text with the formatting the markers imply.
@@ -109,10 +109,12 @@ pub fn to_docx(project: &Project, out_path: &str) -> std::io::Result<()> {
         );
         for raw_line in chapter.text().lines() {
             let line = parse_line(raw_line);
+            // docx_rs::Run::size wants usize, not u32 (confirmed by the
+            // compiler against docx-rs 0.4.22's actual signature).
             let (spans, prefix, size) = match &line {
-                Line::Heading(s) => (s, "", 28u32),
-                Line::Bullet(s) => (s, "\u{2022} ", 24u32),
-                Line::Paragraph(s) => (s, "", 24u32),
+                Line::Heading(s) => (s, "", 28usize),
+                Line::Bullet(s) => (s, "\u{2022} ", 24usize),
+                Line::Paragraph(s) => (s, "", 24usize),
             };
             let mut paragraph = Paragraph::new();
             if !prefix.is_empty() {
@@ -138,11 +140,14 @@ pub fn to_docx(project: &Project, out_path: &str) -> std::io::Result<()> {
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
 }
 
-const PAGE_WIDTH_MM: f64 = 210.0; // A4
-const PAGE_HEIGHT_MM: f64 = 297.0;
-const MARGIN_MM: f64 = 20.0;
-const FONT_SIZE: f64 = 12.0;
-const LINE_HEIGHT_MM: f64 = 6.0;
+// printpdf::Mm wraps f32, not f64 (confirmed by the compiler against
+// printpdf 0.7.0's actual definition) -- every measurement here is f32
+// to match, rather than casting at each call site.
+const PAGE_WIDTH_MM: f32 = 210.0; // A4
+const PAGE_HEIGHT_MM: f32 = 297.0;
+const MARGIN_MM: f32 = 20.0;
+const FONT_SIZE: f32 = 12.0;
+const LINE_HEIGHT_MM: f32 = 6.0;
 const CHARS_PER_LINE: usize = 90; // rough monospace-equivalent wrap width
 
 /// Minimal but real pagination: wrap each paragraph to CHARS_PER_LINE,
@@ -166,12 +171,15 @@ pub fn to_pdf(project: &Project, out_path: &str) -> std::io::Result<()> {
     let mut layer = doc.get_page(page).get_layer(layer1);
     let mut y = PAGE_HEIGHT_MM - MARGIN_MM;
 
-    let mut write_line = |doc: &PdfDocument,
+    // PdfDocument::new returns a PdfDocumentReference (the handle with
+    // add_page/get_page on it), not a PdfDocument directly -- the
+    // compiler caught this mismatch against printpdf 0.7.0.
+    let mut write_line = |doc: &PdfDocumentReference,
                           page: &mut printpdf::PdfPageIndex,
                           layer: &mut printpdf::PdfLayerReference,
-                          y: &mut f64,
+                          y: &mut f32,
                           text: &str,
-                          size: f64| {
+                          size: f32| {
         if *y < MARGIN_MM {
             let (new_page, new_layer) =
                 doc.add_page(Mm(PAGE_WIDTH_MM), Mm(PAGE_HEIGHT_MM), "Layer 1");
@@ -191,7 +199,7 @@ pub fn to_pdf(project: &Project, out_path: &str) -> std::io::Result<()> {
         y -= LINE_HEIGHT_MM / 2.0;
         for raw_line in chapter.text().lines() {
             let line = parse_line(raw_line);
-            let (plain, size, prefix): (String, f64, &str) = match &line {
+            let (plain, size, prefix): (String, f32, &str) = match &line {
                 Line::Heading(spans) => (join_spans(spans), 16.0, ""),
                 Line::Bullet(spans) => (join_spans(spans), FONT_SIZE, "\u{2022} "),
                 Line::Paragraph(spans) => (join_spans(spans), FONT_SIZE, ""),

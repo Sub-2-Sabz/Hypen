@@ -60,6 +60,14 @@ No local Rust/Flutter toolchain needed for any of it.
   `cargo-expand` installed — but it's non-fatal, the build visibly
   continues past it to real compilation every time, so it's being left
   alone rather than chased further.
+- Push 6: `hypen-autocorrect` now compiles clean. Next failure:
+  `hypen-export`, exactly the `docx-rs`/`printpdf` code I'd flagged as
+  medium-confidence — 14 errors, all genuine API mismatches: `printpdf::Mm`
+  wraps `f32` not `f64`; `PdfDocument::new()` returns a
+  `PdfDocumentReference` (the handle with `add_page`/`get_page` on it),
+  not a `PdfDocument` directly; `docx_rs::Run::size()` wants `usize` not
+  `u32`. Fixed all three, confirmed against the compiler's own notes
+  pointing at the real type definitions in each crate.
 
 ## What "release-ready" honestly means here
 
