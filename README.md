@@ -49,6 +49,17 @@ No local Rust/Flutter toolchain needed for any of it.
   the first crate that fails, so `hypen-sync`/`hypen-ai`/`hypen-export`
   haven't been compiled even once yet — expect more rounds, especially
   in `hypen-sync` per the confidence notes below.
+- Push 5: `hypen-core` now compiles clean. Next failure: `hypen-autocorrect`
+  — `spellbook::Dictionary` has no `suggest` method. Root cause was in
+  `Cargo.toml`, not the call site: I'd pinned `spellbook = "0.1"`, and
+  `suggest()` wasn't added to spellbook until v0.2.0, so Cargo resolved
+  a pre-`suggest` release. Bumped to `"0.4"` and fixed the call site to
+  match the real signature (`suggest(word, &mut Vec<String>)`, an
+  out-param, not a return value, as I'd assumed). Also noted: `cargo
+  expand returned empty output` still appears in every log even with
+  `cargo-expand` installed — but it's non-fatal, the build visibly
+  continues past it to real compilation every time, so it's being left
+  alone rather than chased further.
 
 ## What "release-ready" honestly means here
 

@@ -22,16 +22,21 @@ impl AutocorrectEngine {
     /// list — not implemented yet, see hypen-core::Project.
     pub fn check_spelling(&self, text: &str) -> Vec<TextIssue> {
         let mut issues = Vec::new();
+        // Reused across words rather than allocated per-call -- `suggest`
+        // takes an out-param Vec (its real signature; an earlier version
+        // of this code assumed it returned one, which doesn't compile).
+        let mut suggestions: Vec<String> = Vec::with_capacity(5);
         let mut offset: u32 = 0;
         for word in text.split_whitespace() {
             let clean: String =
                 word.chars().filter(|c| c.is_alphanumeric() || *c == '\'').collect();
             if !clean.is_empty() && !self.dictionary.check(&clean) {
+                self.dictionary.suggest(&clean, &mut suggestions);
                 issues.push(TextIssue {
                     kind: IssueKind::Spelling,
                     message: format!("'{clean}' not recognized"),
                     span: (offset, offset + word.len() as u32),
-                    suggestion: self.dictionary.suggest(&clean).into_iter().next(),
+                    suggestion: suggestions.first().cloned(),
                 });
             }
             offset += word.chars().count() as u32 + 1;

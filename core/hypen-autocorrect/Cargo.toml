@@ -7,4 +7,6 @@ edition = "2021"
 hypen-core = { path = "../hypen-core" }
 # Pure-Rust Hunspell-dictionary reader — no C bindings, so it's trivial
 # to cross-compile for Android/iOS alongside the rest of the Rust core.
-spellbook = "0.1"
+# NOTE: pinned "0.1" originally, which predates spellbook's `suggest()`
+# API entirely (added in 0.2.0) -- CI's compile error caught this.
+spellbook = "0.4"
