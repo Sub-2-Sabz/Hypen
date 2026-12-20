@@ -155,11 +155,11 @@ fn block_xml(b: &Block, ctx: &mut Ctx) -> String {
     }
 }
 
-fn styles() -> String {
+fn styles(font: &str) -> String {
     let style = |id: &str, name: &str, ppr: &str, rpr: &str| {
         format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:pPr>{ppr}</w:pPr><w:rPr>{rpr}</w:rPr></w:style>")
     };
-    let mut x = format!("{XML}<w:styles {NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault>\
+    let mut x = format!("{XML}<w:styles {NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"{font}\" w:hAnsi=\"{font}\" w:cs=\"{font}\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault>\
 <w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"300\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>");
     x += &style("Normal", "Normal", "", "");
     x += &style("Title", "Title", "<w:jc w:val=\"center\"/><w:spacing w:before=\"2800\"/>", "<w:b/><w:sz w:val=\"56\"/>");
@@ -192,7 +192,11 @@ fn numbering() -> String {
 pub fn build(book: &Book) -> Vec<u8> {
     let mut ctx = Ctx::default();
     let mut body = String::new();
-    if book.chapters.len() > 1 {
+    if let Some((jpeg, w, h)) = &book.cover {
+        body += &block_xml(&Block::Image { jpeg: jpeg.clone(), width: *w, height: *h }, &mut ctx);
+        body += &block_xml(&Block::PageBreak, &mut ctx);
+    }
+    if book.chapters.len() > 1 || book.cover.is_some() {
         body += &para("Title", "", &format!("<w:r><w:t>{}</w:t></w:r>", esc(&book.title)));
         body += &para("Normal", "<w:jc w:val=\"center\"/>", &format!("<w:r><w:t>{}</w:t></w:r>", esc(&book.author)));
     }
@@ -218,7 +222,7 @@ pub fn build(book: &Book) -> Vec<u8> {
 <Override PartName=\"/word/numbering.xml\" ContentType=\"{ct}.numbering+xml\"/><Override PartName=\"/word/footer1.xml\" ContentType=\"{ct}.footer+xml\"/></Types>"));
     z.add("_rels/.rels", format!("{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"word/document.xml\"/></Relationships>"));
     z.add("word/document.xml", document);
-    z.add("word/styles.xml", styles());
+    z.add("word/styles.xml", styles(if book.font.is_empty() { "Georgia" } else { &book.font }));
     z.add("word/numbering.xml", numbering());
     z.add("word/footer1.xml", footer);
     z.add("word/_rels/document.xml.rels", format!("{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\

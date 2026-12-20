@@ -19,7 +19,11 @@ pub fn window(text: &str, max_chars: usize) -> String {
 
 fn prompt(task: &str, p: &Json) -> (String, Vec<(String, String)>, u32) {
     let bible = s(p, "bible");
-    let ctx = if bible.is_empty() { String::new() } else { format!("\n\nStory bible:\n{bible}") };
+    let outline = s(p, "outline");
+    let mut ctx = if bible.is_empty() { String::new() } else { format!("\n\nStory bible:\n{bible}") };
+    if !outline.is_empty() {
+        ctx.push_str(&format!("\n\nPlanned outline:\n{outline}"));
+    }
     let before = window(p.get("before").as_str(), 3000);
     match task {
         "suggest" => (
@@ -27,8 +31,13 @@ fn prompt(task: &str, p: &Json) -> (String, Vec<(String, String)>, u32) {
             vec![("user".into(), format!("Passage so far:\n{before}"))],
             220,
         ),
+        "ghost" => (
+            format!("{VOICE} Continue the passage from exactly where it stops. Reply with only the continuation: at most 30 words, finishing the current sentence and at most one more. Match voice, tense and point of view. No quotation marks around it, no commentary, never repeat the last words. If the passage stops mid-word, begin with the rest of that word.{ctx}"),
+            vec![("user".into(), format!("Passage so far:\n{before}"))],
+            90,
+        ),
         "fix" => (
-            format!("{VOICE} Correct spelling, grammar and punctuation without changing style or meaning. Reply with only the corrected text.{ctx}"),
+            format!("{VOICE} Correct spelling, grammar and punctuation without changing style or meaning. If nothing needs fixing, reply with the text unchanged. Reply with only the text.{ctx}"),
             vec![("user".into(), s(p, "text"))],
             1200,
         ),
@@ -54,6 +63,8 @@ fn prompt(task: &str, p: &Json) -> (String, Vec<(String, String)>, u32) {
                 msgs.push(("user".into(), "Hello".into()));
             }
             let cur = s(p, "before");
+            let earlier = window(p.get("earlier").as_str(), 6000);
+            let ctx = if earlier.is_empty() { ctx } else { format!("{ctx}\n\nThe book so far (excerpts per chapter):\n{earlier}") };
             let sys = format!("{VOICE} Answer as a writing partner: brainstorm, plan, critique, or draft when asked. Be concrete and brief.{ctx}{}", if cur.is_empty() { String::new() } else { format!("\n\nCurrent chapter (end):\n{}", window(&cur, 2500)) });
             (sys, msgs, 1000)
         }

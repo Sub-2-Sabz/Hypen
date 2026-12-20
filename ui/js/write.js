@@ -1,9 +1,13 @@
 // The writing screen.
 import { core } from './bridge.js';
 import { Editor, buildMap, offsetOf } from './editor.js';
+const buildText = (n) => buildMap(n).text;
 import { h, ic, icon, iconBtn, btn, sheet, menu, toast, field, input, textarea, seg, fmt, bars, confirmSheet, debounce } from './lib.js';
 import { S, on, emit, touch, chapter, addChapter, moveChapter, deleteChapter, bookWords, logWords, snapshot, knownWords, saveSettings, writtenToday } from './state.js';
 import { aiReady, ask, findings, setFindings, localContinuity, storyCheck, allFindings, onFindings } from './ai.js';
+import { createChat } from './chat.js';
+import { applyTypography, typographySheet, fontPicker } from './typography.js';
+import { ensureFont } from './fonts.js';
 import { startSync, stopSync, syncInfo, startHosting, randomRoom } from './collab.js';
 import { isNative } from './bridge.js';
 
@@ -24,7 +28,8 @@ export function createWrite(go) {
   const view = h('div', { class: 'shell' }, leftEl, h('div', { class: 'main' }, barEl, findEl, desk, assistEl, toolsEl), rightEl);
   view.classList.add('write-root');
 
-  let state = { options: [], thinking: false, hint: false, spell: 0, style: 0, sel: '', stats: null };
+  let state = { options: [], ghost: '', thinking: false, hint: false, spell: 0, style: 0, sel: '', stats: null, fixed: null };
+  let fixTimer = 0;
   let sugSeq = 0, lastCheck = 0, checkDirty = false;
 
   function renderAll() { renderBar(); renderAssist(); renderSide(); }
@@ -39,6 +44,7 @@ export function createWrite(go) {
     const c = chapter();
     title.value = c.title;
     ed.setHtml(c.html);
+    for (const m of String(c.html).matchAll(/face="([^"]+)"/g)) ensureFont(m[1]);
     desk.scrollTop = 0;
     state.options = [];
     renderAll();
@@ -57,7 +63,7 @@ export function createWrite(go) {
     if (!b.versions[0] || Date.now() - b.versions[0].at > 30 * 60e3) snapshot(b, 'Auto save'); else touch();
     renderBar();
   }
-  ed.addEventListener('change', () => { save(); state.options = []; checkDirty = true; liveSoon(); renderAssist(); });
+  ed.addEventListener('change', (ev) => { save(); state.options = []; state.ghost = ''; sugSeq++; checkDirty = true; liveSoon(); autoFixSoon(ev.detail); renderAssist(); });
   ed.addEventListener('scan', (e) => {
     const d = e.detail;
     state.spell = d.spell.length; state.style = d.style.length; state.stats = d.stats;
@@ -127,7 +133,6 @@ export function createWrite(go) {
   function formatSheet() {
     const f = ed.formatState();
     const blocks = [['p', 'Body', 'Normal text'], ['h1', 'Heading', 'Part title'], ['h2', 'Heading 2', 'Scene title'], ['h3', 'Heading 3', 'Small heading'], ['blockquote', 'Quote', 'Set apart']];
-    const fonts = ['Georgia', 'Palatino', 'Times New Roman', 'Arial', 'Verdana', 'Courier New'];
     const sizes = [10, 11, 12, 14, 16, 18, 24, 32];
     const s = sheet({ title: 'Text style', body: h('div', { class: 'stack' },
       h('div', { class: 'fmt-grid' }, blocks.map(([t, l, d]) => h('button', { class: `fmt sl`, 'aria-pressed': String(f.block === t), style: f.block === t ? { background: 'var(--primary-c)' } : null, onClick: () => { s.close(); ed.block(t); } }, h('b', {}, l), h('span', {}, d)))),
@@ -135,7 +140,8 @@ export function createWrite(go) {
       h('div', { class: 'row wrap' }, [['left', 'justifyLeft'], ['center', 'justifyCenter'], ['right', 'justifyRight'], ['justify', 'justifyFull']].map(([i, c]) => iconBtn(i, 'Align ' + i, () => { ed.exec(c); s.close(); }, { 'aria-pressed': String(f[i]) })),
         iconBtn('sup', 'Superscript', () => { ed.exec('superscript'); s.close(); }, { 'aria-pressed': String(f.sup) }), iconBtn('sub', 'Subscript', () => { ed.exec('subscript'); s.close(); }, { 'aria-pressed': String(f.sub) })),
       h('div', { class: 't-label muted' }, 'Font'),
-      h('div', { class: 'row wrap' }, fonts.map(n => h('button', { class: 'chip sl', style: { fontFamily: n }, onClick: () => { ed.exec('fontName', n); s.close(); } }, n))),
+      fontPicker({ value: '', search: false, onPick: (n) => { ed.exec('fontName', n === 'Book serif' ? 'serif' : n); } }),
+      btn('Page and text settings', () => { s.close(); typographySheet(); }, 'text'),
       h('div', { class: 't-label muted' }, 'Size (pt)'),
       h('div', { class: 'row wrap' }, sizes.map(n => h('button', { class: 'chip sl', onClick: () => { ed.fontSize(n); s.close(); } }, String(n)))),
     ) });
@@ -234,8 +240,11 @@ export function createWrite(go) {
     if (sel && sel.trim().length > 1) {
       const rw = (label, instruction) => h('button', { class: 'chip sl', onClick: () => rewrite(instruction) }, label);
       left.append(h('span', { class: 't-small muted', style: { flex: 'none' } }, 'Selected:'), rw('Fix grammar', 'Fix grammar and spelling only'), rw('Tighter', 'Make it tighter and cut filler'), rw('Vivid', 'Make it more vivid with concrete sensory detail'), rw('Expand', 'Expand with a little more detail'), h('button', { class: 'chip sl', onClick: customRewrite }, 'Custom…'));
-    } else if (state.options.length) {
+    } else if (state.ghost || state.options.length) {
+      if (state.ghost) left.append(h('button', { class: 'chip sl primary', onClick: acceptGhost }, ic('check'), 'Accept'), h('button', { class: 'chip sl', 'aria-label': 'Dismiss suggestion', onClick: () => { ed.clearGhost(); state.ghost = ''; renderAssist(); } }, ic('close')));
       left.append(...state.options.map(o => h('button', { class: 'chip suggest sl', onClick: () => acceptOption(o) }, o)));
+    } else if (state.fixed) {
+      left.append(h('span', { class: 't-small muted', style: { flex: 'none' } }, 'Fixed a sentence'), h('button', { class: 'chip sl', onClick: undoFix }, ic('undo'), 'Undo'));
     } else if (state.thinking) {
       left.append(h('span', { class: 'state' }, bars(), 'Thinking of what comes next…'));
     } else if (!aiReady()) {
@@ -246,6 +255,7 @@ export function createWrite(go) {
     }
     const worries = findings.ai.filter(f => f.level !== 'info').length + findings.local.length;
     assistEl.replaceChildren(left,
+      aiReady() && !mq.matches ? h('button', { class: 'chip sl', 'aria-label': 'Chat with the assistant', onClick: () => chatSheet(), style: { flex: 'none' } }, ic('chat')) : null,
       h('button', { class: 'chip sl', 'aria-label': 'Open checks', onClick: issuesSheet, style: { flex: 'none' } }, ic('warn'),
         state.spell ? h('span', { class: 'badge err' }, String(state.spell)) : null, worries ? h('span', { class: 'badge warn' }, String(worries)) : null, !state.spell && !worries ? 'Clear' : null));
   }
@@ -274,25 +284,82 @@ export function createWrite(go) {
   }
 
   // live suggestions + story checks (only when an AI is configured)
-  const liveSoon = debounce(async () => {
+  let liveT = 0;
+  const liveSoon = () => { clearTimeout(liveT); liveT = setTimeout(liveRun, S.settings.ai.delay || 1500); };
+  async function liveRun() {
     const a = S.settings.ai;
-    if (!aiReady() || !a.live || !ed.hasSelection() || !ed.atParagraphEnd() || document.hidden) return;
+    if (!aiReady() || !(a.live || a.ghost) || !ed.hasSelection() || !ed.atParagraphEnd() || document.hidden) return;
     const ctxText = ed.textBeforeCaret(3000);
-    if (ctxText.trim().length < 60) return;
+    // Only suggest at a clean boundary: after a space, punctuation or closing quote, never in the middle of a word.
+    if (ctxText.trim().length < 60 || !/[\s.,;:!?…"”’)—-]$/.test(ctxText)) return;
     const seq = ++sugSeq; state.thinking = true; renderAssist();
-    try {
-      const r = await ask('suggest', { before: ctxText });
-      if (seq !== sugSeq) return;
-      state.options = r.options; state.thinking = false;
-    } catch (e) { if (seq === sugSeq) { state.thinking = false; if (!state.hint) { state.hint = true; toast(e.message); } } }
+    const stale = () => seq !== sugSeq || ed.textBeforeCaret(3000) !== ctxText;
+    const jobs = [];
+    if (a.ghost) jobs.push(ask('ghost', { before: ctxText }).then(r => {
+      if (stale()) return;
+      let t = String(r.text || '').replace(/^["“]+|["”]+$/g, '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, 240);
+      if (!t) return;
+      if (/\s$/.test(ctxText)) t = t.replace(/^\s+/, ''); else if (!/^[.,;:!?…)”’—-]/.test(t)) t = ' ' + t;
+      if (ed.setGhost(t)) state.ghost = t;
+    }));
+    if (a.live) jobs.push(ask('suggest', { before: ctxText }).then(r => { if (!stale()) state.options = r.options; }));
+    const res = await Promise.allSettled(jobs);
+    if (seq === sugSeq) {
+      state.thinking = false;
+      const bad = res.find(x => x.status === 'rejected');
+      if (bad && !state.hint) { state.hint = true; toast(bad.reason.message); }
+    }
     renderAssist();
-  }, 1600);
+  }
+  function acceptGhost() {
+    if (!state.ghost) return;
+    const t = state.ghost;
+    ed.clearGhost(); state.ghost = '';
+    ed.insertAtCaret(t);
+    renderAssist();
+  }
+
+  // Auto-fix with undo: when a sentence is finished (a space typed after . ! ?), the AI proofreads just that sentence.
+  const autoFixSoon = (detail) => {
+    clearTimeout(fixTimer);
+    const a = S.settings.ai;
+    if (!aiReady() || !a.autofix || detail?.data !== ' ') return;
+    fixTimer = setTimeout(autoFix, 700);
+  };
+  async function autoFix() {
+    const sen = ed.lastSentence();
+    if (!sen || ed.hasInlineFormat(sen.blk, sen.s, sen.e)) return;
+    const { blk, s, e, text } = sen;
+    let out;
+    try { out = String((await ask('fix', { text, before: ed.textBeforeCaret(600) })).text || '').trim().replace(/^["“](.*)["”]$/s, (m, g) => (/^["“]/.test(text) ? m : g)); } catch { return; }
+    // Accept only a light edit that is still safe to apply where the sentence now sits.
+    if (!out || out === text || out.length < text.length * 0.7 || out.length > text.length * 1.35 || /\n/.test(out)) return;
+    if (!blk.isConnected || ed.hasInlineFormat(blk, s, e)) return;
+    const now = buildText(blk).slice(s, e);
+    if (now !== text) return;
+    const sel = getSelection();
+    if (sel.rangeCount && blk.contains(sel.anchorNode) && !ed.caretAtOrAfter(blk, e)) return;
+    if (!ed.replaceIn(blk, s, e, out)) return;
+    state.fixed = { blk, s, e: s + out.length, orig: text, fixed: out };
+    clearTimeout(state.fixedTimer);
+    state.fixedTimer = setTimeout(() => { state.fixed = null; renderAssist(); }, 7000);
+    renderAssist();
+  }
+  function undoFix() {
+    const f = state.fixed;
+    state.fixed = null;
+    if (f && f.blk.isConnected && buildText(f.blk).slice(f.s, f.e) === f.fixed) ed.replaceIn(f.blk, f.s, f.e, f.orig);
+    else toast('That sentence has changed since, so it cannot be undone from here.');
+    renderAssist();
+  }
+  const paintStory = () => { const i = S.book.chapters.findIndex(c => c.id === S.chapterId); ed.paintFindings(allFindings().filter(f => f.chapter === i)); };
+  onFindings(() => { if (view.isConnected) paintStory(); });
   const checkSoon = debounce(async () => {
     if (!aiReady() || !S.settings.ai.check || !checkDirty || Date.now() - lastCheck < 30000) return;
     checkDirty = false; lastCheck = Date.now();
     try {
       const list = await storyCheck({ live: true });
-      ed.paintQuotes('hy-story', list.map(f => f.quote));
+      paintStory();
       const worst = list.find(f => f.level === 'error');
       if (worst) toast(worst.msg, { label: 'Review', onClick: issuesSheet });
     } catch { /* silent while writing */ }
@@ -302,10 +369,10 @@ export function createWrite(go) {
   async function runCheck() {
     if (!aiReady()) return toast('Add an AI key in Settings first.');
     toast('Checking your story…');
-    try { const list = await storyCheck({}); ed.paintQuotes('hy-story', list.map(f => f.quote)); toast(list.length ? `${list.length} thing${list.length > 1 ? 's' : ''} to look at.` : 'No problems found.', list.length ? { label: 'Review', onClick: issuesSheet } : null); } catch (e) { toast(e.message); }
+    try { const list = await storyCheck({}); paintStory(); toast(list.length ? `${list.length} thing${list.length > 1 ? 's' : ''} to look at.` : 'No problems found.', list.length ? { label: 'Review', onClick: issuesSheet } : null); } catch (e) { toast(e.message); }
     renderAssist();
   }
-  const contSoon = debounce(async () => { await localContinuity(); ed.paintQuotes('hy-story', allFindings().filter(f => f.chapter === S.book.chapters.findIndex(c => c.id === S.chapterId)).map(f => f.quote)); renderAssist(); }, 3000);
+  const contSoon = debounce(async () => { await localContinuity(); paintStory(); renderAssist(); }, 3000);
   onFindings(renderAssist);
 
   // ---- issues panel -----------------------------------------------------------------------
@@ -337,12 +404,27 @@ export function createWrite(go) {
     wrap.redraw = draw;
     return wrap;
   }
+  function onInsert(text) { ed.focus(); ed.insertAtCaret(text.trim()); toast('Inserted at your cursor.'); }
+  function chatSheet(existing) {
+    const c = existing || createChat({ go, onInsert, compact: true });
+    const sh = sheet({ title: 'Chat with your co-writer', cls: 'tall chat-sheet', body: c.el, actions: (close) => [btn('Clear', () => c.clear(), 'text'), btn('Done', close)] });
+    c.draw();
+    return sh;
+  }
   function issuesSheet() { const p = issuesPanel(() => s.close()); const s = sheet({ title: 'Checks', body: p }); }
+  let sideTab = 'checks', sideChat = null;
   function renderSide() {
     if (!mq.matches) { leftEl.replaceChildren(); rightEl.replaceChildren(); return; }
     leftEl.replaceChildren(h('div', { class: 'sect' }, 'Chapters'), h('div', { class: 'scroll' }, chapterList()));
+    const tabs = seg([['checks', 'Checks'], ['chat', 'Chat']], sideTab, v => { sideTab = v; renderSide(); });
+    if (sideTab === 'chat') {
+      sideChat ||= createChat({ go, onInsert, compact: true });
+      rightEl.replaceChildren(h('div', { style: { padding: '12px 12px 4px' } }, tabs), sideChat.el);
+      sideChat.draw();
+      return;
+    }
     const p = issuesPanel();
-    rightEl.replaceChildren(h('div', { class: 'sect' }, 'Checks'), h('div', { class: 'scroll', style: { padding: '0 8px' } }, p));
+    rightEl.replaceChildren(h('div', { style: { padding: '12px 12px 4px' } }, tabs), h('div', { class: 'scroll', style: { padding: '0 8px' } }, p));
   }
   onFindings(() => rightEl.querySelector('.stack')?.redraw?.());
 
@@ -360,20 +442,41 @@ export function createWrite(go) {
   // click a flagged word to fix it in place
   let pop = null;
   const closePop = () => { pop?.remove(); pop = null; };
-  ed.body.addEventListener('pointerup', () => setTimeout(() => {
+  ed.body.addEventListener('click', () => setTimeout(() => {
     closePop();
     const sel = getSelection();
     if (!sel.isCollapsed || !ed.issues) return;
     const off = ed.caretOffset();
     if (off == null) return;
     const m = ed.issues.spell.find(i => off >= i.s && off <= i.e) || ed.issues.style.find(i => i.fix != null && off >= i.s && off <= i.e);
-    if (!m) return;
+    if (!m) { const f = ed.findingAt(off); if (f) storyPop(f, sel.getRangeAt(0).getBoundingClientRect()); return; }
     const rect = sel.getRangeAt(0).getBoundingClientRect();
     const chips = m.sug ? m.sug.map(sg => h('button', { class: 'chip sl', onClick: () => { closePop(); applyFix(m, sg); } }, sg)) : [h('button', { class: 'chip sl', onClick: () => { closePop(); applyFix(m, m.fix); } }, m.fix === '' ? 'Remove duplicate' : 'Fix it')];
     if (m.sug) chips.push(h('button', { class: 'chip sl', onClick: () => { closePop(); addWord(m.w); } }, 'Add to dictionary'));
     pop = h('div', { class: 'pop', style: { pointerEvents: 'auto', left: Math.max(8, Math.min(rect.left, innerWidth - 300)) + 'px', top: Math.min(rect.bottom + 8, innerHeight - 140) + 'px', position: 'fixed' } }, m.sug && !m.sug.length ? h('span', { class: 't-small muted', style: { padding: '6px 10px' } }, 'No suggestions') : null, chips);
     document.getElementById('layer').append(pop);
-  }, 0));
+  }, 30));
+  /** A tapped plot-hole or continuity warning: what is wrong, what to try, and a way to dismiss it. */
+  function storyPop(f, rect) {
+    const kind = f.src === 'ai' ? 'Story check' : 'Story bible';
+    pop = h('div', { class: 'pop story', style: { pointerEvents: 'auto', position: 'fixed', left: Math.max(8, Math.min(rect.left, innerWidth - 316)) + 'px', top: Math.min(rect.bottom + 8, innerHeight - 220) + 'px', width: 'min(308px, calc(100vw - 16px))' } },
+      h('div', { class: 't-label muted' }, `${kind} · ${f.level === 'error' ? 'likely mistake' : f.level === 'info' ? 'note' : 'worth a look'}`),
+      h('div', { class: 't-body' }, f.msg), f.fix ? h('div', { class: 't-small' }, 'Try: ' + f.fix) : null,
+      h('div', { class: 'row wrap', style: { marginTop: '8px', gap: '6px' } },
+        h('button', { class: 'chip sl', onClick: () => { closePop(); dismissFinding(f); } }, 'Dismiss'),
+        h('button', { class: 'chip sl', onClick: () => { closePop(); issuesSheet(); } }, 'All checks'),
+        aiReady() ? h('button', { class: 'chip sl', onClick: () => { closePop(); askAbout(f); } }, 'Ask the assistant') : null));
+    document.getElementById('layer').append(pop);
+  }
+  function dismissFinding(f) {
+    findings.ai = findings.ai.filter(x => x !== f); findings.local = findings.local.filter(x => x !== f);
+    setFindings('ai', findings.ai); paintStory();
+  }
+  function askAbout(f) {
+    const c = createChat({ go, onInsert, compact: true });
+    chatSheet(c);
+    c.send(`About this warning in my chapter: "${f.msg}"${f.quote ? ` (the passage: “${f.quote}”)` : ''}. Is it a real problem, and how could I fix it?`);
+  }
   desk.addEventListener('scroll', closePop, { passive: true });
   ed.body.addEventListener('input', closePop);
 
@@ -414,7 +517,8 @@ export function createWrite(go) {
 
   // ---- keyboard & viewport ---------------------------------------------------------------------
   ed.body.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab' && state.options.length) { e.preventDefault(); acceptOption(state.options[0]); }
+    if (e.key === 'Tab' && state.ghost) { e.preventDefault(); acceptGhost(); }
+    else if (e.key === 'Tab' && state.options.length) { e.preventDefault(); acceptOption(state.options[0]); }
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
       if (k === 'f') { e.preventDefault(); toggleFind(); }
@@ -430,12 +534,20 @@ export function createWrite(go) {
     if (rect.bottom > box.bottom - pad) desk.scrollTop += rect.bottom - box.bottom + pad;
     else if (rect.top < box.top + 20) desk.scrollTop -= box.top - rect.top + 60;
   }));
-  ed.body.addEventListener('keydown', e => e.key === 'Escape' && closePop());
+  ed.body.addEventListener('keydown', e => { if (e.key === 'Escape') { closePop(); if (state.ghost) { ed.clearGhost(); state.ghost = ''; renderAssist(); } } });
+  // moving the caret away from the end of the paragraph drops the ghost
+  ed.addEventListener('caret', () => { if (ed.ghost && !(ed.hasSelection() && ed.blockAtCaret() === ed.ghost.blk && ed.atParagraphEnd())) { ed.clearGhost(); state.ghost = ''; renderAssist(); } });
+  // tapping just after the end of the text takes the ghost suggestion
+  ed.body.addEventListener('click', (e) => {
+    const g = ed.ghost; if (!g || !g.blk.isConnected) return;
+    const r = new Range(); r.selectNodeContents(g.blk); r.collapse(false);
+    const rc = r.getBoundingClientRect(), box = g.blk.getBoundingClientRect();
+    if (e.clientY >= box.bottom - rc.height * 1.4 && e.clientX > rc.right - 2 && g.blk.contains(e.target) || e.target === g.blk && e.clientX > rc.right) setTimeout(() => state.ghost && acceptGhost(), 0);
+  });
 
   function applySettings() {
-    const s = S.settings;
-    view.style.setProperty('--fs', s.fontSize + 'px'); view.style.setProperty('--lh', s.lineHeight); view.style.setProperty('--page-w', s.pageWidth + 'px');
-    ed.body.classList.toggle('indent', s.indent);
+    applyTypography(view);
+    ed.body.classList.toggle('indent', !!S.settings.indent);
     ed.scanNow();
   }
   on('settings', applySettings);

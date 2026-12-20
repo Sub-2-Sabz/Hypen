@@ -10,7 +10,7 @@
       { "title": "HyPen", "width": 1180, "height": 780, "minWidth": 360, "minHeight": 560 }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src *"
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; connect-src * ipc: http://ipc.localhost"
     }
   },
   "bundle": {

@@ -78,6 +78,12 @@ pub struct Book {
     pub title: String,
     pub author: String,
     pub chapters: Vec<Chapter>,
+    /// Cover as (JPEG bytes, width, height).
+    pub cover: Option<(Vec<u8>, u32, u32)>,
+    pub synopsis: String,
+    pub genres: Vec<String>,
+    /// Body font family for formats that record one (DOCX).
+    pub font: String,
 }
 
 pub fn plain_text(blocks: &[Block]) -> String {

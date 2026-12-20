@@ -66,12 +66,26 @@ pub fn build(book: &Book) -> Vec<u8> {
         z.add(&format!("OEBPS/img{n}.jpg"), img);
         manifest += &format!("<item id=\"img{n}\" href=\"img{n}.jpg\" media-type=\"image/jpeg\"/>");
     }
+    let mut cover_meta = String::new();
+    if let Some((jpeg, w, h)) = &book.cover {
+        z.add("OEBPS/cover.jpg", jpeg);
+        z.add("OEBPS/cover.xhtml", page(&book.title, &format!("<div style=\"text-align:center\"><img src=\"cover.jpg\" width=\"{w}\" height=\"{h}\" alt=\"Cover\" style=\"max-width:100%;height:auto\"/></div>")));
+        manifest += "<item id=\"cover-img\" href=\"cover.jpg\" media-type=\"image/jpeg\" properties=\"cover-image\"/><item id=\"cover-page\" href=\"cover.xhtml\" media-type=\"application/xhtml+xml\"/>";
+        spine = format!("<itemref idref=\"cover-page\"/>{spine}");
+        cover_meta.push_str("<meta name=\"cover\" content=\"cover-img\"/>");
+    }
+    for g in &book.genres {
+        cover_meta.push_str(&format!("<dc:subject>{}</dc:subject>", esc(g)));
+    }
+    if !book.synopsis.trim().is_empty() {
+        cover_meta.push_str(&format!("<dc:description>{}</dc:description>", esc(book.synopsis.trim())));
+    }
     // A stable identifier derived from title + author.
     let uid = format!("urn:hypen:{:08x}", crate::util::crc32(format!("{}\n{}", book.title, book.author).as_bytes()));
     z.add("OEBPS/nav.xhtml", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>Contents</title></head><body><nav epub:type=\"toc\"><h1>Contents</h1><ol>{nav}</ol></nav></body></html>"));
     z.add("OEBPS/toc.ncx", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\"><head><meta name=\"dtb:uid\" content=\"{uid}\"/></head><docTitle><text>{}</text></docTitle><navMap>{ncx}</navMap></ncx>", esc(&book.title)));
     z.add("OEBPS/content.opf", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"id\">\
-<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"id\">{uid}</dc:identifier><dc:title>{}</dc:title><dc:creator>{}</dc:creator><dc:language>en</dc:language><meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta></metadata>\
+<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"id\">{uid}</dc:identifier><dc:title>{}</dc:title><dc:creator>{}</dc:creator><dc:language>en</dc:language>{cover_meta}<meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta></metadata>\
 <manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>{manifest}</manifest><spine toc=\"ncx\">{spine}</spine></package>", esc(&book.title), esc(&book.author)));
     z.finish()
 }

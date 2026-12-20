@@ -2,14 +2,17 @@
 import { ask } from './ai.js';
 import { h, ic, icon, iconBtn, btn, sheet, toast, field, input, select, seg, switchRow, fmt } from './lib.js';
 import { S, saveSettings } from './state.js';
-
-const MODELS = { openai: ['gpt-4o-mini', 'gpt-4o'], anthropic: ['claude-haiku-5-5', 'claude-sonnet-5-5'], gemini: ['gemini-2.0-flash', 'gemini-1.5-pro'] };
+import { PRESETS, presetOf, applyPreset, listModels } from './providers.js';
+import { typographySheet } from './typography.js';
+import { stack } from './fonts.js';
 
 export function settingsView(back) {
   const root = h('div', { class: 'view' });
   const set = (path, v) => { const k = path.split('.'); let o = S.settings; while (k.length > 1) o = o[k.shift()]; o[k[0]] = v; saveSettings(); };
   function draw() {
     const s = S.settings, a = s.autocorrect, ai = s.ai;
+    const preset = presetOf(ai);
+    const models = [...new Set([ai.model, ...(ai.fetched?.[preset] || []), ...PRESETS[preset].models].filter(Boolean))];
     const sw = (label, sub, path, val) => switchRow(label, sub, val, v => set(path, v));
     root.replaceChildren(
       h('div', { class: 'appbar' }, iconBtn('back', 'Back', back), h('div', { class: 'title' }, 'Settings')),
@@ -17,11 +20,7 @@ export function settingsView(back) {
         h('div', { class: 'sect' }, 'Appearance'),
         h('div', { style: { padding: '0 16px' } }, seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], s.theme, v => set('theme', v))),
         switchRow('White paper in dark mode', 'Like the logo: a bright page on black', s.paper === 'white', v => set('paper', v ? 'white' : 'match')),
-        h('div', { style: { padding: '0 16px' } },
-          field('Text size', input({ type: 'range', min: 15, max: 26, value: s.fontSize, style: { padding: 0 }, onInput: e => set('fontSize', +e.target.value) })),
-          field('Line spacing', input({ type: 'range', min: 1.3, max: 2.2, step: .05, value: s.lineHeight, style: { padding: 0 }, onInput: e => set('lineHeight', +e.target.value) })),
-          field('Page width', input({ type: 'range', min: 520, max: 980, step: 20, value: s.pageWidth, style: { padding: 0 }, onInput: e => set('pageWidth', +e.target.value) }))),
-        sw('Indent first line', 'Book-style paragraphs with no gaps (display only)', 'indent', s.indent),
+        h('button', { class: 'li sl', onClick: typographySheet }, h('span', { class: 'grow' }, 'Page and text', h('div', { class: 'sub', style: { fontFamily: stack(s.font) } }, `${s.font || 'Book serif'} · ${s.fontSize}px · font, spacing, page colour`)), ic('chev')),
         h('div', { class: 'sect' }, 'Autocorrect and format'),
         sw('Smart quotes', '“curly” quotes and apostrophes as you type', 'autocorrect.smart_quotes', a.smart_quotes),
         sw('Dashes and ellipses', '-- becomes —, ... becomes …', 'autocorrect.dashes', a.dashes),
@@ -34,14 +33,19 @@ export function settingsView(back) {
         h('div', { class: 'sect' }, 'AI assistant'),
         h('div', { style: { padding: '0 16px' } },
           h('p', { class: 't-small muted' }, 'Bring your own key. It is stored only on this device and sent only to the provider you choose. Your text is sent to that provider to get suggestions.'),
-          field('Provider', select([['openai', 'OpenAI or compatible (OpenRouter, Groq, Ollama…)'], ['anthropic', 'Anthropic'], ['gemini', 'Google Gemini']], ai.provider, v => { set('ai.provider', v); if (!ai.model) set('ai.model', MODELS[v][0]); draw(); })),
-          field('Model', input({ value: ai.model, placeholder: MODELS[ai.provider][0], list: 'models', autocapitalize: 'off', onChange: e => set('ai.model', e.target.value.trim()) })),
-          h('datalist', { id: 'models' }, MODELS[ai.provider].map(m => h('option', { value: m }))),
+          field('Provider', select(Object.entries(PRESETS).map(([k, p]) => [k, p.label]), preset, v => { applyPreset(ai, v); saveSettings(); draw(); })),
+          field('Model', select(models.map(m => [m, m]), ai.model, v => { set('ai.model', v); draw(); })),
+          field('Or type a model name', input({ value: models.includes(ai.model) ? '' : ai.model, placeholder: 'e.g. ' + (PRESETS[preset].models[0] || 'my-model'), autocapitalize: 'off', autocomplete: 'off', onChange: e => { if (e.target.value.trim()) { set('ai.model', e.target.value.trim()); draw(); } } })),
           field('API key', input({ type: 'password', value: ai.key, autocomplete: 'off', autocapitalize: 'off', onChange: e => set('ai.key', e.target.value.trim()) })),
-          ai.provider === 'openai' && field('Base address (optional)', input({ value: ai.base_url, placeholder: 'https://openrouter.ai/api/v1 or http://localhost:11434/v1', autocapitalize: 'off', onChange: e => set('ai.base_url', e.target.value.trim()) })),
-          h('div', { style: { padding: '8px 0' } }, btn('Test connection', async () => { try { toast('Testing…'); const r = await ask('chat', { messages: [{ role: 'user', content: 'Reply with the single word: ready' }], max_tokens: 20 }); toast('Connected: ' + r.text.trim().slice(0, 40)); } catch (e) { toast(e.message); } }, 'tonal'))),
-        sw('Live suggestions', 'Offer the next lines when you pause', 'ai.live', ai.live),
-        sw('Live story checks', 'Warn about plot holes and contradictions while you write', 'ai.check', ai.check),
+          (preset === 'custom' || preset === 'ollama') && field('Base address', input({ value: ai.base_url, placeholder: 'https://example.com/v1', autocapitalize: 'off', onChange: e => set('ai.base_url', e.target.value.trim()) })),
+          h('div', { class: 'row wrap', style: { padding: '8px 0' } },
+            btn('Load my models', async () => { try { toast('Asking ' + PRESETS[preset].label + '…'); const l = await listModels(ai); if (!l.length) throw new Error('The service returned no models.'); (ai.fetched ||= {})[preset] = l; saveSettings(); draw(); toast(`${l.length} models loaded.`); } catch (e) { toast(e.message + ' Check the key and address.'); } }, 'outlined'),
+            btn('Test connection', async () => { try { toast('Testing…'); const r = await ask('chat', { messages: [{ role: 'user', content: 'Reply with the single word: ready' }], max_tokens: 20 }); toast('Connected: ' + r.text.trim().slice(0, 40)); } catch (e) { toast(e.message); } }, 'tonal'))),
+        sw('Ghost text', 'Grey continuation after your cursor. Tab or Accept to take it.', 'ai.ghost', ai.ghost),
+        sw('Live story checks', 'Underline plot holes and contradictions as you write', 'ai.check', ai.check),
+        sw('Auto-fix with undo', 'Polish each finished sentence. One tap undoes it.', 'ai.autofix', ai.autofix),
+        sw('Suggestion options', 'Also offer three alternative continuations', 'ai.live', ai.live),
+        h('div', { style: { padding: '0 16px' } }, field('Suggest after I pause for', select([['1000', '1 second'], ['1500', '1.5 seconds'], ['2500', '2.5 seconds'], ['4000', '4 seconds']], String(ai.delay || 1500), v => set('ai.delay', +v)))),
         h('div', { class: 'sect' }, 'Profile'),
         h('div', { style: { padding: '0 16px' } }, field('Pen name', input({ value: s.author, placeholder: 'Used for new books', onChange: e => set('author', e.target.value.trim()) }))),
         h('div', { class: 'sect' }, `Dictionary (${fmt(s.dict.length)} words)`),

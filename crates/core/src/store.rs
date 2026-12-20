@@ -4,8 +4,20 @@ use crate::html;
 use crate::json::Json;
 use crate::util::esc;
 
+/// `data:image/jpeg;base64,...` → (bytes, w, h). Anything that is not a JPEG is ignored.
+fn cover_from_data_url(u: &str) -> Option<(Vec<u8>, u32, u32)> {
+    let b64 = u.split_once("base64,")?.1;
+    let bytes = crate::util::b64_decode(b64);
+    let (w, h, _) = jpeg_size(&bytes)?;
+    Some((bytes, w, h))
+}
+
 pub fn book_from_json(b: &Json) -> Book {
     Book {
+        cover: cover_from_data_url(b.get("cover").as_str()),
+        synopsis: b.get("synopsis").as_str().to_string(),
+        genres: b.get("genres").as_arr().iter().map(|g| g.as_str().to_string()).filter(|g| !g.is_empty()).collect(),
+        font: b.get("font").as_str().chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-').collect(),
         title: b.get("title").as_str().to_string(),
         author: b.get("author").as_str().to_string(),
         chapters: b

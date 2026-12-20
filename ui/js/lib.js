@@ -57,6 +57,7 @@ const P = {
   down: 'M6 9l6 6 6-6', up: 'M6 15l6-6 6 6', person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8',
   target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', outline: 'M5 6h14 M5 12h9 M5 18h12',
   external: 'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6', file: 'M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6', focus: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5',
+  chev: 'M9 6l6 6-6 6', upload: 'M12 16V4 M6 10l6-6 6 6 M4 20h16', chat: 'M4 5h16v11H9l-5 4z', tag: 'M3 12V4h8l10 10-8 8z M7.5 8.5h.01',
   up2: 'M12 19V5 M6 11l6-6 6 6', down2: 'M12 5v14 M6 13l6 6 6-6', edit: 'M4 20l1.2-4.2L16 5a2.1 2.1 0 0 1 3 3L8.2 18.8 4 20z',
   sub: 'M5 5l8 10 M13 5L5 15 M16 17h4l-4 4h4', sup: 'M5 8l8 10 M13 8L5 18 M16 3h4l-4 4h4',
 };

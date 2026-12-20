@@ -8,6 +8,7 @@ pub mod export;
 pub mod format;
 pub mod html;
 pub mod http;
+pub mod import;
 pub mod json;
 pub mod relay;
 pub mod spell;

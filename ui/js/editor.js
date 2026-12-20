@@ -44,6 +44,12 @@ export function makeRange(map, s, e) {
   try { r.setStart(...a); r.setEnd(...b); } catch { return null; }
   return r;
 }
+/** Attributes that only exist to draw the interface (ghost text, margin dots). They never reach saved text. */
+const UI_ATTRS = ['data-ghost', 'data-warn'];
+function stripUi(root) {
+  for (const a of UI_ATTRS) { root.removeAttribute?.(a); root.querySelectorAll(`[${a}]`).forEach(n => n.removeAttribute(a)); }
+}
+
 export function offsetOf(map, node, off) {
   if (node.nodeType === 3) { const g = map.segs.find(g => g.node === node); return g ? g.s + off : null; }
   const child = node.childNodes[off];
@@ -75,6 +81,7 @@ export class Editor extends EventTarget {
   }
   getHtml() {
     const c = this.body.cloneNode(true);
+    stripUi(c);
     c.querySelectorAll('[data-id]').forEach(n => n.removeAttribute('data-id'));
     c.querySelectorAll('[class=""]').forEach(n => n.removeAttribute('class'));
     return c.innerHTML;
@@ -101,7 +108,8 @@ export class Editor extends EventTarget {
       this.version++;
       this.ensureIds();
       this.refreshEmpty();
-      this.dispatchEvent(new CustomEvent('change'));
+      this.clearGhost();
+      this.dispatchEvent(new CustomEvent('change', { detail: { data: e.data, type: e.inputType } }));
       this.scan();
       if (!e.inputType || /^(delete|history|format)/.test(e.inputType)) return;
       this.autocorrect(e);
@@ -154,6 +162,82 @@ export class Editor extends EventTarget {
     document.execCommand('insertText', false, fix.text);
     this.setCaretIn(blk, now + fix.text.length - (fix.to - fix.from));
   }
+  // --- ghost text, sentence helpers, findings ------------------------------
+  setGhost(text) {
+    this.clearGhost();
+    const blk = this.blockAtCaret();
+    if (!blk || !text) return false;
+    blk.setAttribute('data-ghost', text);
+    this.ghost = { text, blk };
+    return true;
+  }
+  clearGhost() {
+    if (this.ghost) { this.ghost.blk.removeAttribute('data-ghost'); this.ghost = null; }
+  }
+  /** The sentence just finished before the caret (caret must sit after the space that follows it). */
+  lastSentence() {
+    const blk = this.blockAtCaret();
+    if (!blk) return null;
+    const map = buildMap(blk), sel = getSelection();
+    const caret = offsetOf(map, sel.anchorNode, sel.anchorOffset);
+    if (caret == null) return null;
+    const before = map.text.slice(0, caret);
+    const trimmed = before.replace(/\s+$/, '');
+    if (trimmed.length === before.length || !/[.!?…]["”’')\]]*$/.test(trimmed)) return null;
+    const head = trimmed.slice(0, -1);
+    let start = 0, m;
+    const re = /[.!?…]+["”’')\]]*\s+/g;
+    while ((m = re.exec(head))) start = m.index + m[0].length;
+    const text = trimmed.slice(start);
+    return text.length >= 12 && text.length <= 500 ? { blk, s: start, e: trimmed.length, text } : null;
+  }
+  /** True when the range holds inline formatting that a plain-text replacement would erase. */
+  hasInlineFormat(blk, s, e) {
+    const r = makeRange(buildMap(blk), s, e);
+    return !r || !!r.cloneContents().querySelector('b,i,u,s,strong,em,span,a,sup,sub,font,strike,img');
+  }
+  /** Replace text inside one block and keep the caret where the person was typing. */
+  replaceIn(blk, s, e, text) {
+    const sel = getSelection(), map = buildMap(blk);
+    const caret = sel.rangeCount && blk.contains(sel.anchorNode) ? offsetOf(map, sel.anchorNode, sel.anchorOffset) : null;
+    const r = makeRange(map, s, e);
+    if (!r) return false;
+    sel.removeAllRanges(); sel.addRange(r);
+    document.execCommand('insertText', false, text);
+    if (caret != null && caret >= e) this.setCaretIn(blk, caret + text.length - (e - s));
+    return true;
+  }
+  /** Underline findings in the text and put a dot in the margin of each affected paragraph. */
+  paintFindings(list) {
+    this.body.querySelectorAll('[data-warn]').forEach(n => n.removeAttribute('data-warn'));
+    const map = this.map || (this.map = buildMap(this.body));
+    const found = [];
+    this.warnRanges = [];
+    for (const f of list) {
+      const t = (f.quote || '').trim();
+      if (t.length < 6) continue;
+      const i = map.text.indexOf(t);
+      if (i < 0) continue;
+      found.push({ s: i, e: i + t.length });
+      this.warnRanges.push({ s: i, e: i + t.length, f });
+      const loc = locate(map, i, false);
+      let n = loc?.[0];
+      while (n && n.parentNode !== this.body) n = n.parentNode;
+      if (n?.nodeType === 1) {
+        const lvl = f.level === 'error' ? 'error' : f.level === 'info' ? 'info' : 'warn', cur = n.getAttribute('data-warn');
+        if (!cur || lvl === 'error' || (lvl === 'warn' && cur === 'info')) n.setAttribute('data-warn', lvl);
+      }
+    }
+    this.paint('hy-story', found);
+  }
+  caretAtOrAfter(blk, off) {
+    const s = getSelection();
+    if (!s.rangeCount || !blk.contains(s.anchorNode)) return true;
+    const o = offsetOf(buildMap(blk), s.anchorNode, s.anchorOffset);
+    return o == null || o >= off;
+  }
+  findingAt(off) { return this.warnRanges?.find(r => off >= r.s && off <= r.e)?.f; }
+
   setCaretIn(blk, off) {
     const map = buildMap(blk);
     const loc = locate(map, off, false) || (map.segs.length ? null : [blk, 0]);
@@ -359,7 +443,7 @@ export class Editor extends EventTarget {
   paras() {
     this.ensureIds();
     return [...this.body.children].map(el => {
-      const c = el.cloneNode(true); c.removeAttribute('data-id');
+      const c = el.cloneNode(true); c.removeAttribute('data-id'); stripUi(c);
       c.querySelectorAll('[data-id]').forEach(n => n.removeAttribute('data-id'));
       return { id: el.getAttribute('data-id'), h: c.outerHTML };
     });
@@ -378,7 +462,7 @@ export class Editor extends EventTarget {
     let prev = null;
     for (const p of paras) {
       let el = existing.get(p.id);
-      const cur = el ? (() => { const c = el.cloneNode(true); c.removeAttribute('data-id'); return c.outerHTML; })() : null;
+      const cur = el ? (() => { const c = el.cloneNode(true); c.removeAttribute('data-id'); stripUi(c); return c.outerHTML; })() : null;
       if (!el || cur !== p.h) {
         tpl.innerHTML = p.h;
         const fresh = tpl.content.firstElementChild;

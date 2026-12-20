@@ -1,5 +1,5 @@
 //! The single door between the UI and the core: `call(name, json_args) -> json_reply`.
-use crate::{ai, analyze, doc, export, format, html, http, json::Json, relay::Relay, spell, store, util};
+use crate::{ai, analyze, doc, export, format, html, http, import, json::Json, relay::Relay, spell, store, util};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -93,6 +93,25 @@ fn run(name: &str, a: &Json) -> Result<Json, String> {
         "word_diff" => {
             let (add, del) = store::word_diff(a.get("old").as_str(), a.get("new").as_str());
             Json::obj([("added", Json::Num(add as f64)), ("removed", Json::Num(del as f64))])
+        }
+        "import_docx" | "import_html" | "import_text" => {
+            let split = if a.get("split").as_str().is_empty() { "auto" } else { a.get("split").as_str() };
+            let (title, blocks, skipped) = match name {
+                "import_docx" => {
+                    let i = import::parse_docx(&util::b64_decode(a.get("b64").as_str()))?;
+                    (i.title, i.blocks, i.skipped_images)
+                }
+                "import_html" => (String::new(), html::parse(a.get("html").as_str()), 0),
+                _ => (String::new(), import::parse_text(a.get("text").as_str()), 0),
+            };
+            let fallback = if title.is_empty() { a.get("name").as_str() } else { title.as_str() };
+            let fallback = if fallback.is_empty() { "Chapter 1" } else { fallback }.to_string();
+            let chapters = import::parts_to_chapters(import::split_chapters(blocks, split, &fallback));
+            Json::obj([
+                ("title", Json::Str(title)),
+                ("skipped_images", Json::Num(skipped as f64)),
+                ("chapters", Json::Arr(chapters.into_iter().map(|(t, h, w)| Json::obj([("title", Json::Str(t)), ("html", Json::Str(h)), ("words", Json::Num(w as f64))])).collect())),
+            ])
         }
         "ai_request" => ai::build_request(a.get("cfg"), a.get("task").as_str(), a.get("payload"))?,
         "ai_parse" => {

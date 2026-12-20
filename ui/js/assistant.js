@@ -1,42 +1,14 @@
 // Assistant tab: chat with the model about the book, and review story checks.
-import { h, ic, icon, iconBtn, btn, toast, fmt, bars } from './lib.js';
-import { S, touch, bibleText } from './state.js';
-import { aiReady, ask, allFindings, storyCheck, localContinuity, onFindings, findings } from './ai.js';
-
-const QUICK = ['Continue this scene', 'Give me three ways this chapter could end', 'What is my protagonist missing emotionally?', 'Brainstorm a twist I haven’t seen coming'];
+import { h, iconBtn, btn, toast } from './lib.js';
+import { S, touch } from './state.js';
+import { aiReady, allFindings, storyCheck, onFindings, localContinuity } from './ai.js';
+import { createChat } from './chat.js';
 
 export function assistantView(go, openChapter) {
   const root = h('div', { class: 'view' });
-  let tab = 'chat', busy = false;
-  const msgs = () => (S.book.chat ||= []);
+  let tab = 'chat';
+  const chat = createChat({ go });
   const log = h('div', { class: 'scroll stack', style: { padding: '8px 16px 16px', justifyContent: 'flex-start' } });
-  const box = h('textarea', { rows: 1, placeholder: 'Ask about your story', 'aria-label': 'Message', enterkeyhint: 'send', onInput: () => { box.style.height = 'auto'; box.style.height = Math.min(140, box.scrollHeight) + 'px'; }, onKeydown: e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } });
-  const send = async (text = box.value) => {
-    text = text.trim();
-    if (!text || busy) return;
-    if (!aiReady()) return toast('Add an AI key in Settings first.');
-    box.value = ''; box.style.height = 'auto';
-    msgs().push({ role: 'user', content: text });
-    busy = true; drawLog();
-    try {
-      const c = S.book.chapters.find(c => c.id === S.chapterId) || S.book.chapters[0];
-      const r = await ask('chat', { messages: msgs().slice(-12), before: c.text || '' });
-      msgs().push({ role: 'assistant', content: r.text.trim() });
-    } catch (e) { msgs().pop(); box.value = text; toast(e.message); }
-    busy = false; if (msgs().length > 40) msgs().splice(0, msgs().length - 40);
-    touch(); drawLog();
-  };
-  function drawLog() {
-    if (tab !== 'chat') return;
-    const m = msgs();
-    log.replaceChildren(...(m.length ? m.map(x => h('div', { class: `msg ${x.role === 'user' ? 'me' : 'ai'}` }, x.content,
-      x.role === 'assistant' && h('div', { class: 'row', style: { marginTop: '6px' } }, h('button', { class: 'chip sl', onClick: () => { navigator.clipboard?.writeText(x.content); toast('Copied.'); } }, 'Copy')))) :
-      [h('div', { class: 'empty' }, h('div', { style: { width: '44px', color: 'var(--on-var)' }, html: '<div class="bars" style="width:44px"><i></i><i></i><i></i></div>' }),
-        h('p', {}, aiReady() ? 'Your co-writer knows your story bible and this chapter. Ask anything.' : 'Connect an AI in Settings to chat, get live suggestions and plot hole warnings.'),
-        !aiReady() ? btn('Open settings', () => go('settings'), 'tonal') : h('div', { class: 'row wrap', style: { justifyContent: 'center' } }, QUICK.map(q => h('button', { class: 'chip sl', onClick: () => send(q) }, q))))]),
-      busy && h('div', { class: 'msg ai' }, bars()));
-    requestAnimationFrame(() => log.scrollTop = log.scrollHeight);
-  }
   function checks() {
     const list = allFindings();
     log.replaceChildren(h('div', { class: 'stack' },
@@ -47,9 +19,8 @@ export function assistantView(go, openChapter) {
   }
   const draw = () => {
     const tabs = h('div', { class: 'seg', style: { margin: '0 16px 8px' } }, [['chat', 'Chat'], ['checks', 'Story checks']].map(([k, l]) => h('button', { 'aria-pressed': String(tab === k), onClick: () => { tab = k; draw(); } }, l, k === 'checks' && allFindings().length ? ` (${allFindings().length})` : '')));
-    root.replaceChildren(h('div', { class: 'appbar' }, h('div', { class: 'title' }, 'Assistant', h('small', {}, aiReady() ? `${S.settings.ai.model}` : 'Not connected')), tab === 'chat' && S.book.chat?.length ? iconBtn('trash', 'Clear chat', () => { S.book.chat = []; touch(); drawLog(); }) : null), tabs, log,
-      tab === 'chat' && h('div', { class: 'composer' }, box, iconBtn('send', 'Send', () => send(), { style: { background: 'var(--primary)', color: 'var(--on-primary)' } })));
-    tab === 'chat' ? drawLog() : checks();
+    root.replaceChildren(h('div', { class: 'appbar' }, h('div', { class: 'title' }, 'Assistant', h('small', {}, aiReady() ? `${S.settings.ai.model}` : 'Not connected')), tab === 'chat' && S.book.chat?.length ? iconBtn('trash', 'Clear chat', () => chat.clear()) : null), tabs, tab === 'chat' ? chat.el : log);
+    tab === 'chat' ? chat.draw() : checks();
   };
   onFindings(() => tab === 'checks' && root.isConnected && checks());
   return { el: root, show: draw };

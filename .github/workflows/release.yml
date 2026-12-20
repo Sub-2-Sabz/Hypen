@@ -41,10 +41,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: "src-tauri" }
       - run: cargo install tauri-cli --version "^2" --locked
-      - run: cargo tauri icon ../branding/icon-1024.png
-        working-directory: src-tauri
       - run: cargo tauri android init
         working-directory: src-tauri
+      - name: Apply HyPen icons, insets and file saving
+        working-directory: src-tauri
+        run: |
+          # Icons must be generated AFTER init, or the template's default icon wins.
+          cargo tauri icon ../branding/icon-1024.png
+          MA=$(find gen/android -name MainActivity.kt | head -1)
+          echo "Replacing $MA"
+          PKG=$(grep -m1 '^package ' "$MA")
+          { echo "$PKG"; tail -n +2 android/MainActivity.kt; } > "$MA"
+          mkdir -p gen/android/app/src/main/res/values
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <color name="ic_launcher_background">#000000</color>\n</resources>\n' > gen/android/app/src/main/res/values/ic_launcher_background.xml
+          head -3 "$MA"; find gen/android/app/src/main/res -name "ic_launcher*" | head
       - run: cargo tauri android build --apk --target aarch64
         working-directory: src-tauri
       - name: Sign APK so it installs on a phone

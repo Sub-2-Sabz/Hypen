@@ -8,6 +8,8 @@ import { assistantView } from './assistant.js';
 import { publishView } from './publish.js';
 import { settingsView } from './settings.js';
 import { localContinuity } from './ai.js';
+import { setSystemBars } from './bridge.js';
+import { loadCustomFonts, ensureFont, isGoogle } from './fonts.js';
 
 const NAV = [['write', 'Write', 'write'], ['plan', 'Plan', 'plan'], ['assistant', 'Assistant', 'ai'], ['publish', 'Publish', 'publish']];
 const app = document.getElementById('app');
@@ -26,7 +28,10 @@ function applyTheme() {
   const dark = s.theme === 'dark' || (s.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.paper = s.paper === 'white' ? 'white' : '';
-  document.querySelector('meta[name=theme-color]').content = dark ? '#000000' : '#ffffff';
+  const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g) || [];
+  const hex = '#' + bg.slice(0, 3).map(n => (+n).toString(16).padStart(2, '0')).join('');
+  document.querySelector('meta[name=theme-color]').content = hex.length === 7 ? hex : (dark ? '#000000' : '#ffffff');
+  setSystemBars(hex.length === 7 ? hex : (dark ? '#000000' : '#ffffff'), !dark);
 }
 
 function build() {
@@ -65,10 +70,12 @@ on('settings', applyTheme);
 
 (async function start() {
   await loadAll();
+  loadCustomFonts().then(() => document.fonts.ready).catch(() => {});
+  if (isGoogle(S.settings.font)) ensureFont(S.settings.font);
   applyTheme();
   S.view = 'library';
   render();
   if (S.books.length === 1 && new URLSearchParams(location.search).has('open')) { openBook(S.books[0].id); go('write'); }
-  window.__hypen = { S, go, openBook };
+  window.__hypen = { S, go, openBook, get views() { return views; } };
   if (S.book) localContinuity();
 })();

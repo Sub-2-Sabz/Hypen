@@ -190,3 +190,73 @@ fn json_edge_cases() {
     assert!(Json::parse("{\"a\":").is_err());
     assert!(Json::parse(&"[".repeat(500)).is_err());
 }
+
+fn fixture(name: &str) -> String {
+    let p = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    hypen_core::util::b64_encode(&std::fs::read(p).unwrap())
+}
+
+fn import(name: &str, split: &str) -> Json {
+    let args = Json::obj([("b64", Json::Str(fixture(name))), ("split", Json::str(split))]).to_string();
+    let r = Json::parse(&hypen_core::api::call("import_docx", &args)).unwrap();
+    assert!(matches!(r.get("ok"), Json::Bool(true)), "{r:?}");
+    r.get("data").clone()
+}
+
+#[test]
+fn imports_docx_headings_into_chapters() {
+    for f in ["sample.docx", "lo.docx"] {
+        let d = import(f, "auto");
+        assert_eq!(d.get("title").as_str(), "The Glass Orchard", "{f}");
+        let ch = d.get("chapters").as_arr();
+        assert_eq!(ch.len(), 2, "{f}: {d:?}");
+        assert_eq!(ch[0].get("title").as_str(), "Chapter One: Salt");
+        let h = ch[0].get("html").as_str();
+        assert!(h.contains("<b>bold</b>") && h.contains("<i>tilted</i>"), "{f}: {h}");
+        assert!(h.contains("morning &amp; ") && h.contains("“quoted”"), "{f}: {h}");
+        assert!(h.contains("<ul>") && h.contains("<ol>") && h.contains("<table>"), "{f}: {h}");
+        assert!(ch[1].get("html").as_str().contains("ünïcode ☕"));
+        // the H2 inside chapter two stays a heading
+        assert!(ch[1].get("html").as_str().contains("<h2>A scene</h2>"), "{f}");
+    }
+}
+
+#[test]
+fn import_split_modes() {
+    assert_eq!(import("sample.docx", "none").get("chapters").as_arr().len(), 1);
+    assert_eq!(import("sample.docx", "h2").get("chapters").as_arr().len(), 1);
+    let d = import("lines.docx", "auto");
+    let t: Vec<_> = d.get("chapters").as_arr().iter().map(|c| c.get("title").as_str().to_string()).collect();
+    assert_eq!(t, ["Prologue", "Chapter 1", "Chapter 2"]);
+}
+
+#[test]
+fn imports_our_own_docx_export_and_rejects_junk() {
+    let book = Json::parse(r#"{"title":"T","author":"A","chapters":[{"title":"One","html":"<p>Alpha <b>beta</b></p>"},{"title":"Two","html":"<p>Gamma</p>"}]}"#).unwrap();
+    let ex = Json::parse(&hypen_core::api::call("export", &Json::obj([("book", book), ("format", Json::str("docx"))]).to_string())).unwrap();
+    let b64 = ex.get("data").get("b64").as_str().to_string();
+    let r = Json::parse(&hypen_core::api::call("import_docx", &Json::obj([("b64", Json::Str(b64))]).to_string())).unwrap();
+    let ch = r.get("data").get("chapters").as_arr().to_vec();
+    assert_eq!(ch.len(), 2);
+    assert_eq!(ch[0].get("title").as_str(), "One");
+    assert!(ch[0].get("html").as_str().contains("<b>beta</b>"));
+    let bad = Json::parse(&hypen_core::api::call("import_docx", &Json::obj([("b64", Json::str("aGVsbG8gd29ybGQ="))]).to_string())).unwrap();
+    assert!(matches!(bad.get("ok"), Json::Bool(false)));
+    let t = Json::parse(&hypen_core::api::call("import_text", &Json::obj([("text", Json::str("# One\n\nHello\nthere.\n\n# Two\n\nBye."))]).to_string())).unwrap();
+    assert_eq!(t.get("data").get("chapters").as_arr().len(), 2);
+}
+
+#[test]
+fn epub_has_cover_and_genres() {
+    // 1x1 white JPEG
+    let jpg = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+    let book = Json::obj([("title", Json::str("T")), ("author", Json::str("A")), ("cover", Json::Str(format!("data:image/jpeg;base64,{jpg}"))), ("genres", Json::Arr(vec![Json::str("Fantasy")])), ("synopsis", Json::str("A tale.")),
+        ("chapters", Json::Arr(vec![Json::obj([("title", Json::str("One")), ("html", Json::str("<p>x</p>"))])]))]);
+    let ex = Json::parse(&hypen_core::api::call("export", &Json::obj([("book", book), ("format", Json::str("epub"))]).to_string())).unwrap();
+    assert!(matches!(ex.get("ok"), Json::Bool(true)), "{ex:?}");
+    let bytes = hypen_core::util::b64_decode(ex.get("data").get("b64").as_str());
+    let z = hypen_core::import::ZipReader::new(&bytes).unwrap();
+    assert!(z.read("OEBPS/cover.jpg").is_some());
+    let opf = String::from_utf8(z.read("OEBPS/content.opf").unwrap()).unwrap();
+    assert!(opf.contains("cover-image") && opf.contains("<dc:subject>Fantasy</dc:subject>") && opf.contains("A tale."), "{opf}");
+}

@@ -1,5 +1,7 @@
 // Publish tab: Royal Road hand-off, exports, backup and import.
-import { core, b64ToBytes, saveFile, openUrl } from './bridge.js';
+import { core, b64ToBytes, saveFile, openUrl, lastSave } from './bridge.js';
+import { bookDetailsSheet, statusLabel } from './bookmeta.js';
+import { importSheet } from './import.js';
 import { h, ic, icon, btn, sheet, toast, field, textarea, select, seg, fmt, bars, esc, uid } from './lib.js';
 import { S, touch, chapter, bookWords, newChapter } from './state.js';
 import { kvSet } from './store.js';
@@ -37,18 +39,20 @@ export function publishView(go, flushEditor, reload) {
     const chapters = scope === 'chapter' ? [c] : b.chapters;
     busy = format; draw();
     try {
-      const r = await core('export', { book: { title: b.title, author: b.author, chapters: chapters.map(x => ({ title: x.title, html: x.html })) }, format });
+      const r = await core('export', { book: { title: b.title, author: b.author, cover: b.cover || '', synopsis: b.synopsis || '', genres: b.genres || [], font: S.settings.font === 'Book serif' ? '' : S.settings.font, chapters: chapters.map(x => ({ title: x.title, html: x.html })) }, format });
       const name = safeName(scope === 'chapter' ? `${b.title} - ${c.title}` : b.title) + '.' + r.ext;
       const res = await saveFile(name, r.mime, b64ToBytes(r.b64));
-      if (res !== 'cancelled') toast(r.lost ? `Exported. ${r.lost} characters outside Latin text can’t go in a PDF. Use Word for those.` : `${name} is ready.`);
+      if (res !== 'cancelled') toast(r.lost ? `Exported. ${r.lost} characters outside Latin text can’t go in a PDF. Use Word for those.` : res === 'shared' ? `${name} shared.` : lastSave.where ? `Saved ${name} to ${lastSave.where}.` : `${name} is ready.`);
     } catch (e) { toast('Export failed: ' + e.message); }
     busy = null; draw();
   }
 
   async function backup() {
     const data = JSON.stringify({ hypen: 1, saved: Date.now(), books: S.books });
-    const res = await saveFile(`HyPen backup ${new Date().toISOString().slice(0, 10)}.json`, 'application/json', new TextEncoder().encode(data));
-    if (res !== 'cancelled') toast('Backup saved.');
+    try {
+      const res = await saveFile(`HyPen backup ${new Date().toISOString().slice(0, 10)}.json`, 'application/json', new TextEncoder().encode(data));
+      if (res !== 'cancelled') toast(lastSave.where ? `Backup saved to ${lastSave.where}.` : 'Backup saved.');
+    } catch (e) { toast('Backup failed: ' + e.message); }
   }
   function restore() {
     const f = h('input', { type: 'file', accept: '.json,application/json', onChange: async () => {
@@ -62,17 +66,7 @@ export function publishView(go, flushEditor, reload) {
     } });
     f.click();
   }
-  function importText() {
-    const f = h('input', { type: 'file', accept: '.txt,.md,.html,.htm,text/plain,text/html', onChange: async () => {
-      const file = f.files[0]; const t = await file.text();
-      let html;
-      if (/\.html?$/i.test(file.name)) html = await core('clean_html', { html: t });
-      else html = t.split(/\n\s*\n/).map(p => `<p>${esc(p.trim()).replace(/\n/g, '<br>')}</p>`).join('');
-      const c = newChapter(file.name.replace(/\.[^.]+$/, '')); c.html = html; c.text = (await core('plain', { html })); c.words = c.text.split(/\s+/).filter(Boolean).length;
-      S.book.chapters.push(c); touch(); toast(`Imported “${c.title}” as a new chapter.`); draw();
-    } });
-    f.click();
-  }
+  const importText = () => importSheet({ go, book: S.book, onDone: draw });
 
   function draw() {
     const b = S.book;
@@ -86,6 +80,10 @@ export function publishView(go, flushEditor, reload) {
         h('section', { class: 'card stack' },
           h('div', { class: 't-title-l' }, 'Royal Road'),
           h('p', { class: 't-small muted' }, 'Royal Road has no public upload API, so HyPen prepares your chapter in its exact format and hands it off in two taps. No password ever leaves your device.'),
+          h('div', { class: 'row', style: { alignItems: 'flex-start', gap: '12px' } },
+            h('div', { class: 'cover-preview small', style: b.cover ? { backgroundImage: `url(${b.cover})` } : null }, b.cover ? null : h('span', { class: 't-label muted' }, 'No cover')),
+            h('div', { class: 'stack grow', style: { gap: '6px' } }, h('div', { class: 't-title-m' }, b.title), h('div', { class: 't-small muted' }, `${statusLabel(b)} · ${(b.genres || []).join(', ') || 'No genres yet'}`),
+              h('div', { class: 'row wrap', style: { gap: '6px' } }, btn('Edit details', () => bookDetailsSheet(b, draw), 'tonal', 'edit'), btn('Copy synopsis', () => { navigator.clipboard?.writeText(b.synopsis || ''); toast(b.synopsis ? 'Synopsis copied.' : 'Add a synopsis first.'); }, 'outlined'), btn('Copy tags', () => { navigator.clipboard?.writeText([...(b.genres || []), ...(b.tags || [])].join(', ')); toast('Genres and tags copied.'); }, 'outlined'), b.cover && btn('Save cover', async () => { try { const bytes = b64ToBytes(b.cover.split(',')[1]); const res = await saveFile(safeName(b.title) + ' cover.jpg', 'image/jpeg', bytes); if (res !== 'cancelled') toast(lastSave.where ? `Cover saved to ${lastSave.where}.` : 'Cover saved.'); } catch (e) { toast('Could not save the cover: ' + e.message); } }, 'outlined')))),
           field('Chapter', select(b.chapters.map(x => [x.id, x.title]), c.id, v => { chapterId = v; draw(); })),
           field('Author’s note before (optional)', textarea({ value: rr.before, rows: 2, onInput: e => { rr.before = e.target.value; touch(); } })),
           field('Author’s note after (optional)', textarea({ value: rr.after, rows: 2, onInput: e => { rr.after = e.target.value; touch(); } })),
@@ -99,7 +97,7 @@ export function publishView(go, flushEditor, reload) {
         h('section', { class: 'card stack' },
           h('div', { class: 't-title-l' }, 'Backup and import'),
           h('p', { class: 't-small muted' }, 'Your books live on this device. Back them up before switching phones.'),
-          h('div', { class: 'row wrap' }, btn('Back up library', backup, 'tonal', 'download'), btn('Restore backup', restore, 'outlined'), btn('Import text file', importText, 'outlined'))))));
+          h('div', { class: 'row wrap' }, btn('Back up library', backup, 'tonal', 'download'), btn('Restore backup', restore, 'outlined'), btn('Import chapters', importText, 'outlined', 'upload'))))));
   }
   return { el: root, show: draw };
 }

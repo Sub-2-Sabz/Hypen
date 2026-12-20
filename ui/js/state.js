@@ -4,9 +4,10 @@ import { uid, today, debounce } from './lib.js';
 
 export const DEFAULTS = {
   theme: 'system', paper: 'match', fontSize: 19, lineHeight: 1.75, pageWidth: 760, indent: false,
+  font: 'Book serif', paraGap: 0.7, letterSpacing: 0, tone: 'auto', justify: false, hyphens: false,
   autocorrect: { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, aggressive: false },
   spell: true, style: true,
-  ai: { provider: 'openai', key: '', model: '', base_url: '', live: true, check: true },
+  ai: { preset: '', provider: 'openai', key: '', model: '', base_url: '', live: true, check: true, ghost: true, autofix: true, delay: 1500, fetched: {} },
   dict: [], author: '', dailyGoal: 500, collabName: '', relayUrl: '',
 };
 
