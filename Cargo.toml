@@ -1,0 +1,12 @@
+# Core + tools have no external dependencies, so they build and test anywhere.
+# The app shell (src-tauri) is its own workspace and pulls in Tauri.
+[workspace]
+members = ["crates/core", "crates/tools"]
+exclude = ["src-tauri"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,65 @@
+name: Build apps
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "src-tauri" }
+      - if: matrix.os == 'ubuntu-22.04'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: cargo install tauri-cli --version "^2" --locked
+      - run: cargo tauri build
+        working-directory: src-tauri
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypen-${{ matrix.os }}
+          path: src-tauri/target/release/bundle/**/*
+  android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - run: sdkmanager "ndk;26.1.10909125"
+      - run: cargo install tauri-cli --version "^2" --locked
+      - run: cargo tauri icon ../branding/icon-1024.png
+        working-directory: src-tauri
+      - run: cargo tauri android init
+        working-directory: src-tauri
+        env: { NDK_HOME: /usr/local/lib/android/sdk/ndk/26.1.10909125 }
+      - run: cargo tauri android build --apk
+        working-directory: src-tauri
+        env: { NDK_HOME: /usr/local/lib/android/sdk/ndk/26.1.10909125 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypen-android
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios" }
+      - run: cargo install tauri-cli --version "^2" --locked
+      - run: cargo tauri icon ../branding/icon-1024.png
+        working-directory: src-tauri
+      - run: cargo tauri ios init
+        working-directory: src-tauri
+      # Simulator build; a device .ipa needs an Apple developer account and signing secrets.
+      - run: cargo tauri ios build -- --target aarch64-apple-ios-sim || true
+        working-directory: src-tauri

@@ -1,0 +1,2 @@
+HyPen embeds a word list derived from the Hunspell en_US dictionary
+(crates/core/data/words.txt). Its licence is in crates/core/data/words.LICENSE.

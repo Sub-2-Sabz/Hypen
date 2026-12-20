@@ -1,0 +1,48 @@
+// Client side of the AI assistant: calls the provider and keeps findings.
+import { core, httpPost } from './bridge.js';
+import { S, bus, emit, bibleText, outlineText } from './state.js';
+
+export const aiReady = () => {
+  const a = S.settings.ai;
+  return !!a.model && (!!a.key || /localhost|127\.0\.0\.1|192\.168\./.test(a.base_url));
+};
+
+export async function ask(task, payload) {
+  const cfg = S.settings.ai;
+  const req = await core('ai_request', { cfg, task, payload: { ...payload, bible: bibleText(), outline: outlineText() } });
+  const res = await httpPost(req.url, req.headers, req.body);
+  try {
+    return await core('ai_parse', { provider: cfg.provider, task, body: res.text });
+  } catch (e) {
+    if (res.status >= 400 && !/key|quota|model|limit|auth/i.test(e.message)) throw new Error(`The AI service answered with an error (${res.status}). ${e.message}`);
+    throw e;
+  }
+}
+
+export const findings = { local: [], ai: [] };
+export function setFindings(kind, list) { findings[kind] = list; emit('findings'); }
+export const allFindings = () => [...findings.ai, ...findings.local];
+
+/** Offline continuity check across every chapter, against the story bible. */
+export async function localContinuity() {
+  const b = S.book;
+  if (!b) return;
+  const list = await core('continuity', { chapters: b.chapters.map(c => ({ title: c.title, text: c.text || '' })), cast: b.bible.cast });
+  setFindings('local', list.map(f => ({ ...f, src: 'local' })));
+}
+
+/** Ask the model to look for plot holes. `live` checks only the newest passage. */
+export async function storyCheck({ live = false } = {}) {
+  const b = S.book;
+  const i = b.chapters.findIndex(c => c.id === S.chapterId);
+  const cur = b.chapters[i];
+  const text = (cur.text || '').slice(live ? -1800 : -7000);
+  if (text.trim().length < 40) return [];
+  const before = (cur.text || '').slice(0, (cur.text || '').length - text.length).slice(-3000);
+  const prev = b.chapters.slice(0, i).map(c => `[${c.title}] ${(c.text || '').slice(-1200)}`).join('\n').slice(-6000);
+  const r = await ask('check', { text, earlier: `${prev}\n${before}`.trim() });
+  const list = r.findings.map(f => ({ ...f, src: 'ai', chapter: i }));
+  setFindings('ai', list);
+  return list;
+}
+export const onFindings = (f) => bus.addEventListener('findings', f);

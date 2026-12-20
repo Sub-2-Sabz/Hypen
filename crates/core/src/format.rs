@@ -1,0 +1,269 @@
+//! Live autocorrect (one small edit per keystroke) and whole-text auto format.
+use crate::json::Json;
+use crate::spell::{apply_case, is_word_char, known, norm, safe_fix, typo_fix};
+use std::collections::HashSet;
+
+#[derive(Clone, Debug)]
+pub struct Opts {
+    pub smart_quotes: bool,
+    pub dashes: bool,
+    pub ellipsis: bool,
+    pub capitalize: bool,
+    pub typos: bool,
+    pub spacing: bool,
+    /// Also accept a unique near-miss spelling fix.
+    pub aggressive: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, aggressive: false }
+    }
+}
+
+impl Opts {
+    pub fn from_json(j: &Json) -> Opts {
+        let d = Opts::default();
+        let f = |k: &str, dv: bool| match j.get(k) {
+            Json::Bool(b) => *b,
+            _ => dv,
+        };
+        Opts {
+            smart_quotes: f("smart_quotes", d.smart_quotes),
+            dashes: f("dashes", d.dashes),
+            ellipsis: f("ellipsis", d.ellipsis),
+            capitalize: f("capitalize", d.capitalize),
+            typos: f("typos", d.typos),
+            spacing: f("spacing", d.spacing),
+            aggressive: f("aggressive", d.aggressive),
+        }
+    }
+}
+
+/// Replace UTF-16 range `from..to` of the text with `text`.
+#[derive(Debug, PartialEq)]
+pub struct Edit {
+    pub from: usize,
+    pub to: usize,
+    pub text: String,
+}
+
+fn u16len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+const ABBREV: [&str; 14] = ["mr.", "mrs.", "ms.", "dr.", "st.", "vs.", "etc.", "e.g.", "i.e.", "jr.", "sr.", "prof.", "no.", "approx."];
+
+fn opens(prev: Option<char>) -> bool {
+    prev.is_none_or(|c| c.is_whitespace() || "([{—–“‘-/".contains(c))
+}
+
+/// True when a word placed after `prefix` begins a sentence.
+fn sentence_start(prefix: &str) -> bool {
+    let p = prefix.trim_end_matches(['“', '"', '‘', '(', '[']);
+    let quoted = p.len() != prefix.len();
+    let t = p.trim_end_matches(' ');
+    if t.is_empty() || t.ends_with('\n') {
+        return true;
+    }
+    if quoted && t.len() == p.len() {
+        // A quote opening right after `. ` or at a paragraph start.
+        return false;
+    }
+    if t.len() == p.len() {
+        return false; // no space yet: mid-token
+    }
+    let last = t.chars().last().unwrap_or(' ');
+    if !matches!(last, '.' | '!' | '?') {
+        return false;
+    }
+    let token = t.rsplit(char::is_whitespace).next().unwrap_or("").to_lowercase();
+    let token = token.trim_start_matches(['“', '"', '(', '‘']);
+    if ABBREV.contains(&token) || token.trim_end_matches(['.', '!', '?']).contains('.') {
+        return false;
+    }
+    true
+}
+
+fn cap_first(w: &str) -> String {
+    let mut it = w.chars();
+    it.next().map(|f| f.to_uppercase().collect::<String>() + it.as_str()).unwrap_or_default()
+}
+
+/// The corrected form of a word typed after `prefix`, if any.
+fn fix_word(word: &str, prefix: &str, o: &Opts, extra: &HashSet<String>, boundary_is_space: bool) -> String {
+    let lw = norm(word);
+    let mut w = word.to_string();
+    if o.capitalize && (lw == "i" || ["i'm", "i'll", "i've", "i'd"].contains(&lw.as_str())) {
+        w = cap_first(&w);
+    }
+    if o.typos && !known(&lw, extra) || o.typos && typo_fix(&lw).is_some() {
+        if let Some(f) = safe_fix(word, extra, o.aggressive) {
+            w = f;
+        }
+    }
+    if o.capitalize && boundary_is_space && w.chars().next().is_some_and(char::is_lowercase) && sentence_start(prefix) {
+        w = cap_first(&w);
+    }
+    if o.smart_quotes {
+        w = w.replace('\'', "’");
+    }
+    if w.starts_with("a ") && word.chars().next().is_some_and(char::is_uppercase) {
+        w = apply_case(word, &w);
+    }
+    w
+}
+
+/// Called after each typed character with the text up to the caret.
+pub fn live_fix(before: &str, o: &Opts, extra: &HashSet<String>) -> Option<Edit> {
+    let last = before.chars().last()?;
+    let head = &before[..before.len() - last.len_utf8()];
+    let hl = u16len(head);
+    let prev = head.chars().last();
+    match last {
+        '"' if o.smart_quotes => {
+            return Some(Edit { from: hl, to: hl + 1, text: if opens(prev) { "“" } else { "”" }.into() });
+        }
+        '\'' if o.smart_quotes => {
+            let text = if prev.is_some_and(char::is_alphanumeric) || !opens(prev) { "’" } else { "‘" };
+            return Some(Edit { from: hl, to: hl + 1, text: text.into() });
+        }
+        '.' if o.ellipsis && head.ends_with("..") => {
+            return Some(Edit { from: hl - 2, to: hl + 1, text: "…".into() });
+        }
+        '-' if o.dashes && head.ends_with('-') && !head.ends_with("--") => {
+            return Some(Edit { from: hl - 1, to: hl + 1, text: "—".into() });
+        }
+        _ => {}
+    }
+    if !(last.is_whitespace() || ",.;:!?)".contains(last)) {
+        return None;
+    }
+    let hc: Vec<char> = head.chars().collect();
+    let mut s = hc.len();
+    while s > 0 && (is_word_char(hc[s - 1]) || (matches!(hc[s - 1], '\'' | '’') && s < hc.len() && s > 1 && is_word_char(hc[s - 2]))) {
+        s -= 1;
+    }
+    if s == hc.len() {
+        if o.spacing && last == ' ' && head.ends_with(' ') && !head.trim().is_empty() {
+            return Some(Edit { from: hl - 1, to: hl + 1, text: " ".into() });
+        }
+        if o.spacing && ",.;:!?".contains(last) && head.ends_with(' ') && !head.trim_end().is_empty() && !head.ends_with('\n') {
+            return Some(Edit { from: hl - 1, to: hl + 1, text: last.to_string() });
+        }
+        return None;
+    }
+    let word: String = hc[s..].iter().collect();
+    let prefix: String = hc[..s].iter().collect();
+    let fixed = fix_word(&word, &prefix, o, extra, last == ' ');
+    (fixed != word).then(|| Edit { from: u16len(&prefix), to: hl, text: fixed })
+}
+
+fn protected(chars: &[char]) -> Vec<bool> {
+    let mut p = vec![false; chars.len()];
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            i += 1;
+            continue;
+        }
+        let s = i;
+        while i < chars.len() && !chars[i].is_whitespace() {
+            i += 1;
+        }
+        let tok: String = chars[s..i].iter().collect();
+        if tok.contains(['/', '@', '=', '&', '#']) || tok.starts_with("www") || tok.contains("://") {
+            p[s..i].iter_mut().for_each(|x| *x = true);
+        }
+    }
+    p
+}
+
+/// Re-format a block of plain text. Run on each text node so inline styling survives.
+pub fn format_text(input: &str, o: &Opts, extra: &HashSet<String>) -> String {
+    let mut t = input.to_string();
+    if o.ellipsis {
+        t = t.replace(" . . .", "...").replace(". . .", "...");
+        let mut out = String::new();
+        let mut dots = 0;
+        for c in t.chars().chain(std::iter::once('\0')) {
+            if c == '.' {
+                dots += 1;
+                continue;
+            }
+            match dots {
+                0 => {}
+                1 | 2 => out.push_str(&".".repeat(dots)),
+                _ => out.push('…'),
+            }
+            dots = 0;
+            if c != '\0' {
+                out.push(c);
+            }
+        }
+        t = out;
+    }
+    if o.dashes {
+        for from in [" -- ", "--", " - ", " – ", " — ", " –- "] {
+            t = t.replace(from, "—");
+        }
+    }
+    let chars: Vec<char> = t.chars().collect();
+    let prot = protected(&chars);
+    let mut out: Vec<char> = Vec::with_capacity(chars.len() + 8);
+    for (i, &c) in chars.iter().enumerate() {
+        let prev = out.last().copied();
+        let next = chars.get(i + 1).copied();
+        if prot[i] {
+            out.push(c);
+            continue;
+        }
+        match c {
+            '"' if o.smart_quotes => out.push(if opens(prev) { '“' } else { '”' }),
+            '\'' if o.smart_quotes => {
+                let alpha_before = prev.is_some_and(char::is_alphanumeric);
+                out.push(if alpha_before || !opens(prev) || !next.is_some_and(char::is_alphabetic) { '’' } else { '‘' })
+            }
+            ' ' if o.spacing && prev == Some(' ') && out.iter().any(|c| *c != ' ') => {}
+            ' ' if o.spacing && next.is_some_and(|n| ",;:!?.)”…".contains(n)) && !(next == Some('.') && chars.get(i + 2) == Some(&'.')) && prev.is_some_and(|p| !p.is_whitespace()) => {}
+            ',' | ';' | ':' | '!' | '?' if o.spacing => {
+                out.push(c);
+                if prev.is_some_and(char::is_alphabetic) && next.is_some_and(char::is_alphabetic) && !prot.get(i + 1).copied().unwrap_or(false) {
+                    out.push(' ');
+                }
+            }
+            '.' if o.spacing => {
+                out.push(c);
+                let tok_has_dot = {
+                    let start = out.iter().rposition(|x| x.is_whitespace()).map(|p| p + 1).unwrap_or(0);
+                    out[start..out.len() - 1].contains(&'.')
+                };
+                let word_len = out.iter().rev().skip(1).take_while(|x| x.is_alphabetic()).count();
+                if prev.is_some_and(char::is_lowercase) && next.is_some_and(char::is_uppercase) && !tok_has_dot && word_len >= 2 {
+                    out.push(' ');
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    // Word pass: typos, "I", sentence capitals.
+    let chars = out;
+    let mut res = String::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if is_word_char(chars[i]) {
+            let s = i;
+            while i < chars.len() && (is_word_char(chars[i]) || (matches!(chars[i], '\'' | '’') && i + 1 < chars.len() && is_word_char(chars[i + 1]))) {
+                i += 1;
+            }
+            let word: String = chars[s..i].iter().collect();
+            let in_prot = chars[s..i].iter().any(|c| matches!(c, '/' | '@')) || (s > 0 && matches!(chars[s - 1], '/' | '@' | '#' | '_' | '.') && s > 1 && chars[s - 2].is_alphanumeric());
+            let fixed = if in_prot { word } else { fix_word(&word, &res, o, extra, true) };
+            res.push_str(&fixed);
+        } else {
+            res.push(chars[i]);
+            i += 1;
+        }
+    }
+    res.trim_end_matches(' ').to_string()
+}

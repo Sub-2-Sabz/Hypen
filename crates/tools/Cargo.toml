@@ -1,0 +1,11 @@
+[package]
+name = "hypen-tools"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "hypen-tools"
+path = "src/main.rs"
+
+[dependencies]
+hypen-core = { path = "../core" }
