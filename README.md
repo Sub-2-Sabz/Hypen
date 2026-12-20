@@ -18,7 +18,7 @@ A fast novel-writing app. Rust core, Material 3 monochrome UI, Tauri 2 shell for
     cargo test --release
 
 ## Build the apps
-Push to GitHub (main or master). The **Build apps** workflow starts by itself; you can also run it from the Actions tab. Artifacts: desktop installers, Android APK, iOS simulator build.
+Push to GitHub (main or master). The **Build apps** workflow starts by itself; you can also run it from the Actions tab. Artifacts: Windows installers, Linux packages, macOS app, Android APK (signed with a throwaway key). iOS needs an Apple developer account and is not built automatically.
 The `src-tauri` shell was written without network access and has not been compiled yet; expect to fix small build errors on the first CI run.
 
 ## Limits

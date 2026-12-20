@@ -27,39 +27,36 @@ jobs:
           path: src-tauri/target/release/bundle/**/*
   android:
     runs-on: ubuntu-22.04
+    env:
+      NDK_HOME: /usr/local/lib/android/sdk/ndk/26.1.10909125
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: android-actions/setup-android@v3
+        with: { packages: "" }
+      - run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-      - run: sdkmanager "ndk;26.1.10909125"
+        with: { targets: aarch64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "src-tauri" }
       - run: cargo install tauri-cli --version "^2" --locked
       - run: cargo tauri icon ../branding/icon-1024.png
         working-directory: src-tauri
       - run: cargo tauri android init
         working-directory: src-tauri
-        env: { NDK_HOME: /usr/local/lib/android/sdk/ndk/26.1.10909125 }
-      - run: cargo tauri android build --apk
+      - run: cargo tauri android build --apk --target aarch64
         working-directory: src-tauri
-        env: { NDK_HOME: /usr/local/lib/android/sdk/ndk/26.1.10909125 }
+      - name: Sign APK so it installs on a phone
+        run: |
+          APK=$(find src-tauri/gen/android -name "*-unsigned.apk" | head -1)
+          echo "Found $APK"
+          BT=$ANDROID_HOME/build-tools/34.0.0
+          keytool -genkeypair -keystore hypen.jks -alias hypen -keyalg RSA -keysize 2048 -validity 10000 -storepass hypen123 -keypass hypen123 -dname "CN=HyPen"
+          $BT/zipalign -f -p 4 "$APK" aligned.apk
+          $BT/apksigner sign --ks hypen.jks --ks-pass pass:hypen123 --key-pass pass:hypen123 --out HyPen.apk aligned.apk
+          $BT/apksigner verify HyPen.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: hypen-android
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
-  ios:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios" }
-      - run: cargo install tauri-cli --version "^2" --locked
-      - run: cargo tauri icon ../branding/icon-1024.png
-        working-directory: src-tauri
-      - run: cargo tauri ios init
-        working-directory: src-tauri
-      # Simulator build; a device .ipa needs an Apple developer account and signing secrets.
-      - run: cargo tauri ios build -- --target aarch64-apple-ios-sim || true
-        working-directory: src-tauri
+          name: hypen-android-apk
+          path: HyPen.apk
