@@ -260,3 +260,48 @@ fn epub_has_cover_and_genres() {
     let opf = String::from_utf8(z.read("OEBPS/content.opf").unwrap()).unwrap();
     assert!(opf.contains("cover-image") && opf.contains("<dc:subject>Fantasy</dc:subject>") && opf.contains("A tale."), "{opf}");
 }
+
+fn body_of(task: &str, payload: &str) -> String {
+    let cfg = Json::parse(r#"{"provider":"openai","key":"k","model":"m1"}"#).unwrap();
+    let r = hypen_core::ai::build_request(&cfg, task, &Json::parse(payload).unwrap()).unwrap();
+    Json::parse(r.get("body").as_str()).unwrap().get("messages").as_arr()[0].get("content").as_str().to_string()
+}
+
+#[test]
+fn style_profile_detects_tense_pov_and_dialect() {
+    let past = "She walked to the window and looked out. The rain had stopped. \"I don't know,\" she said, and he turned away. They waited while the colour drained from the sky. She felt tired and sat down, and he watched her.";
+    let p = hypen_core::style::profile(&[past, past, past]);
+    assert_eq!(p.get("tense").as_str(), "past");
+    assert_eq!(p.get("pov").as_str(), "third");
+    assert_eq!(p.get("dialect").as_str(), "uk");
+    let present = "I walk to the window and look out. The rain stops. I feel tired and sit down, and he watches me. I know he waits for me. My hands shake as I open the door and I step inside.";
+    let q = hypen_core::style::profile(&[present, present]);
+    assert_eq!(q.get("tense").as_str(), "present");
+    assert_eq!(q.get("pov").as_str(), "first");
+    // dialogue must not decide the tense of a past-tense narration
+    let mixed = "\"I am here and I know what you want, I see it, I think so,\" he says. She stepped forward. He nodded and looked away. The room was quiet and she waited. She turned and walked out as he watched.";
+    assert_eq!(hypen_core::style::profile(&[mixed]).get("tense").as_str(), "past");
+    assert_eq!(hypen_core::style::profile(&[""]).get("tense").as_str(), "unknown");
+    let r = api::call("style_profile", r#"{"texts":["She ran. She fell. She got up and walked on, and he followed her home."]}"#);
+    assert!(Json::parse(&r).is_ok());
+}
+
+#[test]
+fn prompts_carry_style_persona_rules_and_actions() {
+    let pl = r#"{"messages":[{"role":"user","content":"fix chapter 1"}],"style":"Tense: past. POV: first person.","persona":"Name: Rive. Be direct.","meta":"Title: Sleeper Nights","edit_mode":"ask","before":"x"}"#;
+    let sys = body_of("chat", pl);
+    for needle in ["Tense: past. POV: first person.", "Be direct.", "Sleeper Nights", "hypen-actions", "hypen-chips", "Never invent plot facts", "will review each change"] {
+        assert!(sys.contains(needle), "chat prompt lacks {needle:?}");
+    }
+    let off = body_of("chat", &pl.replace(r#""edit_mode":"ask","#, ""));
+    assert!(!off.contains("\"type\":\"replace\""), "no action shapes while editing is off");
+    assert!(off.contains("cannot edit the manuscript"));
+    let auto = body_of("chat", &pl.replace("\"ask\"", "\"auto\""));
+    assert!(auto.contains("applied immediately"));
+    let b = body_of("brainstorm", r#"{"messages":[{"role":"user","content":"hi"}],"library":"BOOK: Sleeper Nights (3 chapters)","edit_mode":"ask"}"#);
+    assert!(b.contains("BOOK: Sleeper Nights") && b.contains("new_book"));
+    let w = body_of("words", r#"{"word":"said","sentence":"He said it quietly.","style":"Tense: past"}"#);
+    assert!(w.contains("8 alternatives") && w.contains("Tense: past"));
+    let g = body_of("ghost", r#"{"before":"abc","style":"Tense: present. POV: second."}"#);
+    assert!(g.contains("Tense: present. POV: second."));
+}

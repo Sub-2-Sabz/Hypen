@@ -1,6 +1,7 @@
 // Client side of the AI assistant: calls the provider and keeps findings.
 import { core, httpPost } from './bridge.js';
 import { S, bus, emit, bibleText, outlineText } from './state.js';
+import { bookContext, personaText } from './aictx.js';
 
 export const aiReady = () => {
   const a = S.settings.ai;
@@ -9,7 +10,10 @@ export const aiReady = () => {
 
 export async function ask(task, payload) {
   const cfg = S.settings.ai;
-  const req = await core('ai_request', { cfg, task, payload: { ...payload, bible: bibleText(), outline: outlineText() } });
+  const lib = task === 'brainstorm';
+  let ctx;
+  try { ctx = lib ? { persona: personaText(), edit_mode: cfg.edit || 'off' } : await bookContext(); } catch { ctx = {}; }
+  const req = await core('ai_request', { cfg, task, payload: { ...ctx, ...payload, bible: lib ? '' : bibleText(), outline: lib ? '' : outlineText() } });
   const res = await httpPost(req.url, req.headers, req.body);
   try {
     return await core('ai_parse', { provider: cfg.provider, task, body: res.text });

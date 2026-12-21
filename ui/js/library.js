@@ -1,11 +1,38 @@
-// Library: the shelf of books.
+// Library: the home screen. A "continue writing" card, today's progress, quick tools and the shelf of books.
 import { h, ic, icon, iconBtn, btn, sheet, menu, field, input, toast, fmt, confirmSheet } from './lib.js';
-import { S, newBook, openBook, removeBook, bookWords, touch, saveSettings } from './state.js';
-import { bookDetailsSheet } from './bookmeta.js';
+import { S, newBook, openBook, removeBook, bookWords, touch, saveSettings, writtenToday } from './state.js';
+import { bookDetailsSheet, statusLabel } from './bookmeta.js';
 import { importSheet } from './import.js';
+import { exportSheet } from './exporter.js';
+
+const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'; };
+
+/** Words written today across every book, and the current day streak. */
+export function libraryStats() {
+  const today = S.books.reduce((n, b) => n + writtenToday(b), 0);
+  const days = new Set();
+  for (const b of S.books) for (const [d, e] of Object.entries(b.log || {})) if (e.end - e.start > 0) days.add(d);
+  let streak = 0;
+  for (let i = 0; i < 400; i++) {
+    const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
+    if (days.has(d)) streak++; else if (i > 0) break;
+  }
+  return { today, streak, total: S.books.reduce((n, b) => n + bookWords(b), 0) };
+}
+
+/** A circular progress ring. `value` 0..1. */
+export const ring = (value, label, sub, size = 84) => {
+  const r = 34, c = 2 * Math.PI * r, v = Math.max(0, Math.min(1, value));
+  const wrap = h('div', { class: 'ring', style: { width: size + 'px', height: size + 'px' }, role: 'img', 'aria-label': `${label} ${sub || ''}` });
+  wrap.innerHTML = `<svg viewBox="0 0 80 80"><circle class="trk" cx="40" cy="40" r="${r}"/><circle class="val" cx="40" cy="40" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c}" style="--to:${c * (1 - v)}"/></svg>`;
+  wrap.append(h('div', { class: 'ring-t' }, h('b', {}, label), sub ? h('span', {}, sub) : null));
+  requestAnimationFrame(() => requestAnimationFrame(() => wrap.querySelector('.val')?.style.setProperty('stroke-dashoffset', c * (1 - v))));
+  return wrap;
+};
 
 export function libraryView(go) {
-  const root = h('div', { class: 'view' });
+  const root = h('div', { class: 'view library' });
+
   function bookSheet(b) {
     const t = input({ value: b?.title || '', placeholder: 'The Glass Orchard', enterkeyhint: 'next' });
     const a = input({ value: b?.author ?? S.settings.author, placeholder: 'Pen name', enterkeyhint: 'done' });
@@ -19,21 +46,70 @@ export function libraryView(go) {
     t.addEventListener('keydown', e => e.key === 'Enter' && a.focus()); a.addEventListener('keydown', e => e.key === 'Enter' && save(s.close));
     setTimeout(() => t.focus(), 60);
   }
+
+  const pickBook = (title, then) => {
+    if (S.books.length === 1) return then(S.books[0]);
+    menu(S.books.map(b => ({ label: b.title, sub: `${fmt(bookWords(b))} words`, icon: 'book', onSelect: () => then(b) })), title);
+  };
+
+  const bookMenu = (b) => menu([
+    { icon: 'download', label: 'Export', sub: 'Word, PDF, EPUB and more', onSelect: () => exportSheet(b) },
+    { icon: 'image', label: 'Details, cover and genres', onSelect: () => bookDetailsSheet(b, draw) },
+    { icon: 'upload', label: 'Add chapters from a file or Google Doc', onSelect: () => importSheet({ go, book: b, onDone: draw }) },
+    { icon: 'brain', label: 'Brainstorm about this book', onSelect: () => { S.brainstorm.focus = b.id; go('brainstorm'); } },
+    { divider: true },
+    { icon: 'trash', label: 'Delete book', danger: true, onSelect: async () => { if (await confirmSheet(`Delete “${b.title}”?`, `All ${b.chapters.length} chapters, notes and the story bible will be removed from this device. Back up first if you might want them.`)) { await removeBook(b.id); draw(); } } },
+  ], b.title);
+
+  const open = (b) => { openBook(b.id); go('write'); };
+  const coverEl = (b, cls = '') => h('button', { class: `cover sl ${b.cover ? 'has-img' : ''} ${cls}`, 'aria-label': `Open ${b.title}`, style: b.cover ? { backgroundImage: `url(${b.cover})` } : null, onClick: () => open(b) },
+    b.cover ? null : [h('span', { class: 'ink' }, h('i'), h('i'), h('i')), h('b', {}, b.title)]);
+
+  function continueCard(b, st) {
+    const goal = S.settings.dailyGoal || 500, ch = b.chapters[b.chapters.length - 1];
+    return h('section', { class: 'continue', style: { '--i': 0 } },
+      coverEl(b, 'mini'),
+      h('div', { class: 'grow stack', style: { gap: '4px', minWidth: 0 } },
+        h('div', { class: 't-label muted' }, 'Continue writing'),
+        h('div', { class: 't-title-l clamp1' }, b.title),
+        h('div', { class: 't-small muted clamp1' }, `${ch ? ch.title : 'No chapters yet'} · ${fmt(bookWords(b))} words`),
+        h('div', { class: 'row', style: { marginTop: '8px' } }, btn('Write', () => open(b), '', 'write'), btn('Brainstorm', () => { S.brainstorm.focus = b.id; go('brainstorm'); }, 'tonal', 'brain'))),
+      ring(st.today / goal, fmt(st.today), `of ${fmt(goal)}`));
+  }
+
+  const tool = (i, ico, title, sub, fn) => h('button', { class: 'tool sl', style: { '--i': i }, onClick: fn }, h('span', { class: 'tool-ico', html: icon(ico) }), h('b', {}, title), h('span', {}, sub));
+
   function draw() {
-    const books = S.books;
+    const books = S.books, st = libraryStats();
+    const name = S.settings.persona?.name || S.settings.author;
+    const latest = [...books].sort((a, b) => b.updated - a.updated)[0];
     root.replaceChildren(
-      h('div', { class: 'appbar' }, h('img', { src: 'logo.svg', alt: '', style: { width: '36px', height: '36px', borderRadius: '8px', margin: '0 8px 0 12px' } }), h('div', { class: 'title' }, 'HyPen'), iconBtn('upload', 'Import a novel', () => importSheet({ go, onDone: draw })), iconBtn('settings', 'Settings', () => go('settings'))),
-      h('div', { class: 'scroll' }, books.length ? [
-        h('div', { class: 'hero' }, h('h1', { class: 't-display' }, 'Your books')),
-        h('div', { class: 'shelf' }, books.map(b => h('div', { class: 'book' },
-          h('button', { class: `cover sl ${b.cover ? 'has-img' : ''}`, 'aria-label': `Open ${b.title}`, style: b.cover ? { backgroundImage: `url(${b.cover})` } : null, onClick: () => { openBook(b.id); go('write'); } }, b.cover ? null : [h('span', { class: 'ink' }, h('i'), h('i'), h('i')), h('b', {}, b.title)]),
-          h('div', { class: 'row', style: { gap: 0, alignItems: 'flex-start' } }, h('div', { class: 'meta grow' }, b.title, h('br'), `${b.author || 'No author yet'} · ${fmt(bookWords(b))} words`, b.genres?.length ? h('br') : null, b.genres?.length ? b.genres.slice(0, 2).join(' · ') : null),
-            iconBtn('more', `Options for ${b.title}`, () => menu([
-              { icon: 'image', label: 'Details, cover and genres', onSelect: () => bookDetailsSheet(b, draw) },
-              { icon: 'upload', label: 'Add chapters from a file or Google Doc', onSelect: () => importSheet({ go, book: b, onDone: draw }) },
-              { icon: 'trash', label: 'Delete book', danger: true, onSelect: async () => { if (await confirmSheet(`Delete “${b.title}”?`, `All ${b.chapters.length} chapters, notes and the story bible will be removed from this device. Back up first if you might want them.`)) { await removeBook(b.id); draw(); } } },
-            ], b.title), { style: { width: '40px', height: '40px', marginTop: '-6px' } })))))] :
-        h('div', { class: 'empty', style: { paddingTop: '12vh' } }, h('img', { src: 'logo.svg', alt: '' }), h('h1', { class: 't-display', style: { fontSize: '30px' } }, 'Your first book starts here'), h('p', { class: 't-body' }, 'Write with live autocorrect, plot hole warnings and a planner that knows your story.'), h('div', { class: 'row wrap', style: { justifyContent: 'center' } }, btn('New book', () => bookSheet(null), '', 'add'), btn('Import a novel', () => importSheet({ go, onDone: draw }), 'tonal', 'upload')))),
+      h('div', { class: 'appbar' }, h('img', { src: 'logo.svg', alt: '', style: { width: '36px', height: '36px', borderRadius: '8px', margin: '0 8px 0 12px' } }), h('div', { class: 'title' }, 'HyPen'),
+        iconBtn('upload', 'Import a novel', () => importSheet({ go, onDone: draw })), iconBtn('settings', 'Settings', () => go('settings'))),
+      h('div', { class: 'scroll' },
+        h('div', { class: 'hero' }, h('div', { class: 't-small muted' }, name ? `${greeting()}, ${name}` : greeting()), h('h1', { class: 't-display' }, books.length ? 'Your books' : 'Your first book starts here')),
+        books.length ? [
+          continueCard(latest, st),
+          h('div', { class: 'stats' },
+            h('div', { class: 'stat-pill', style: { '--i': 1 } }, ic('flame'), h('b', {}, String(st.streak)), h('span', {}, st.streak === 1 ? 'day streak' : 'day streak')),
+            h('div', { class: 'stat-pill', style: { '--i': 2 } }, ic('book'), h('b', {}, fmt(st.total)), h('span', {}, 'words in total')),
+            h('div', { class: 'stat-pill', style: { '--i': 3 } }, ic('stats'), h('b', {}, String(books.length)), h('span', {}, books.length === 1 ? 'book' : 'books')))] : null,
+        h('div', { class: 'sect-h' }, 'Tools'),
+        h('div', { class: 'tools-grid' },
+          tool(2, 'brain', 'Brainstormer', 'Plan books, fix plots, ask anything about your library', () => go('brainstorm')),
+          tool(3, 'dict', 'Words', 'Dictionary, thesaurus, wiki and word bank', () => go('words')),
+          tool(4, 'upload', 'Import', 'From Google Docs, Word or text', () => importSheet({ go, onDone: draw })),
+          tool(5, 'download', 'Export', 'Word, PDF, EPUB and more', () => books.length ? pickBook('Export which book?', exportSheet) : toast('Create a book first.'))),
+        books.length ? [
+          h('div', { class: 'sect-h' }, 'Shelf'),
+          h('div', { class: 'shelf' }, books.map((b, i) => h('div', { class: 'book', style: { '--i': i + 3 } },
+            coverEl(b),
+            h('div', { class: 'row', style: { gap: 0, alignItems: 'flex-start' } },
+              h('div', { class: 'meta grow' }, h('b', {}, b.title), h('br'), `${b.author || 'No author yet'} · ${fmt(bookWords(b))} words`, h('br'), `${statusLabel(b)}${b.genres?.length ? ' · ' + b.genres.slice(0, 2).join(' · ') : ''}`,
+                h('div', { class: 'progress thin' }, h('i', { style: { width: Math.min(100, Math.round(bookWords(b) / Math.max(1, b.plan?.goal?.total || 80000) * 100)) + '%' } }))),
+              iconBtn('more', `Options for ${b.title}`, () => bookMenu(b), { style: { width: '40px', height: '40px', marginTop: '-6px' } })))))] :
+        h('div', { class: 'empty' }, h('img', { src: 'logo.svg', alt: '' }), h('p', { class: 't-body' }, 'Write with live autocorrect, plot hole warnings and a planner that knows your story.'),
+          h('div', { class: 'row wrap', style: { justifyContent: 'center' } }, btn('New book', () => bookSheet(null), '', 'add'), btn('Import a novel', () => importSheet({ go, onDone: draw }), 'outlined', 'upload')))),
       books.length ? h('button', { class: 'fab sl', onClick: () => bookSheet(null) }, ic('add'), 'New book') : null);
   }
   return { el: root, show: draw };

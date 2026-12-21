@@ -1,18 +1,11 @@
 // Publish tab: Royal Road hand-off, exports, backup and import.
-import { core, b64ToBytes, saveFile, openUrl, lastSave } from './bridge.js';
+import { core, saveFile, openUrl, lastSave } from './bridge.js';
+import { FORMATS, exportBook, exportSheet } from './exporter.js';
 import { bookDetailsSheet, statusLabel } from './bookmeta.js';
 import { importSheet } from './import.js';
 import { h, ic, icon, btn, sheet, toast, field, textarea, select, seg, fmt, bars, esc, uid } from './lib.js';
 import { S, touch, chapter, bookWords, newChapter } from './state.js';
 import { kvSet } from './store.js';
-
-const FORMATS = [
-  ['docx', 'Word document', '.docx · Word, Google Docs, Pages, WPS'], ['doc', 'Word 97–2003', '.doc · older Word versions'],
-  ['pdf', 'PDF', '.pdf · fixed layout for sharing'], ['epub', 'EPUB e-book', '.epub · e-readers and Kindle apps'],
-  ['odt', 'OpenDocument', '.odt · LibreOffice'], ['rtf', 'Rich text', '.rtf · works almost everywhere'],
-  ['html', 'Web page', '.html'], ['md', 'Markdown', '.md'], ['txt', 'Plain text', '.txt'],
-];
-const safeName = (s) => (s || 'Untitled').replace(/&/g, ' and ').replace(/[^\p{L}\p{N} ._-]+/gu, '').replace(/ {2,}/g, ' ').trim().slice(0, 80) || 'Untitled';
 
 export function publishView(go, flushEditor, reload) {
   const root = h('div', { class: 'view' });
@@ -36,13 +29,10 @@ export function publishView(go, flushEditor, reload) {
   async function doExport(format) {
     flushEditor();
     const b = S.book, c = b.chapters.find(x => x.id === chapterId) || chapter();
-    const chapters = scope === 'chapter' ? [c] : b.chapters;
     busy = format; draw();
     try {
-      const r = await core('export', { book: { title: b.title, author: b.author, cover: b.cover || '', synopsis: b.synopsis || '', genres: b.genres || [], font: S.settings.font === 'Book serif' ? '' : S.settings.font, chapters: chapters.map(x => ({ title: x.title, html: x.html })) }, format });
-      const name = safeName(scope === 'chapter' ? `${b.title} - ${c.title}` : b.title) + '.' + r.ext;
-      const res = await saveFile(name, r.mime, b64ToBytes(r.b64));
-      if (res !== 'cancelled') toast(r.lost ? `Exported. ${r.lost} characters outside Latin text can’t go in a PDF. Use Word for those.` : res === 'shared' ? `${name} shared.` : lastSave.where ? `Saved ${name} to ${lastSave.where}.` : `${name} is ready.`);
+      const msg = await exportBook(b, { format, chapters: scope === 'chapter' ? [c] : b.chapters });
+      if (msg) toast(msg);
     } catch (e) { toast('Export failed: ' + e.message); }
     busy = null; draw();
   }

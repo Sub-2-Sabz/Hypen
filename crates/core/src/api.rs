@@ -62,6 +62,10 @@ fn run(name: &str, a: &Json) -> Result<Json, String> {
         },
         "autoformat" => Json::Str(format::format_text(a.get("text").as_str(), &format::Opts::from_json(a.get("opts")), &extra(a))),
         "stats" => analyze::stats(a.get("text").as_str()),
+        "style_profile" => {
+            let texts: Vec<&str> = a.get("texts").as_arr().iter().map(|t| t.as_str()).collect();
+            crate::style::profile(&texts)
+        }
         "analyze" => Json::Arr(analyze::analyze(a.get("text").as_str()).iter().map(analyze::Issue::to_json).collect()),
         "continuity" => {
             let chapters: Vec<analyze::Chap> = a.get("chapters").as_arr().iter().map(|c| analyze::Chap { title: c.get("title").as_str().into(), text: c.get("text").as_str().into() }).collect();

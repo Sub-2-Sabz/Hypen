@@ -9,18 +9,23 @@ import { publishView } from './publish.js';
 import { settingsView } from './settings.js';
 import { localContinuity } from './ai.js';
 import { setSystemBars } from './bridge.js';
+import { brainstormView } from './brainstorm.js';
+import { wordsView } from './words.js';
+import { popBack } from './back.js';
 import { loadCustomFonts, ensureFont, isGoogle } from './fonts.js';
 
+const GLOBAL = new Set(['library', 'settings', 'brainstorm', 'words']);
 const NAV = [['write', 'Write', 'write'], ['plan', 'Plan', 'plan'], ['assistant', 'Assistant', 'ai'], ['publish', 'Publish', 'publish']];
 const app = document.getElementById('app');
-let views = {}, builtFor = undefined, prev = 'library';
+let views = {}, builtFor = undefined, prev = 'library', globals = null;
 
 export function go(view) {
-  if (view === 'settings') prev = S.view === 'settings' ? prev : S.view;
+  if (view === 'settings' || view === 'brainstorm' || view === 'words') prev = GLOBAL.has(S.view) && S.view !== 'library' ? prev : S.view;
   if (S.view === 'write' && views.write) views.write.flush();
   S.view = view;
   render();
 }
+const backTarget = () => (prev && prev !== 'settings' && prev !== S.view ? prev : 'library');
 const openChapter = (id) => { views.write.load(id); go('write'); };
 
 function applyTheme() {
@@ -36,7 +41,8 @@ function applyTheme() {
 
 function build() {
   const reload = () => { go('library'); };
-  views = { library: libraryView(go), settings: settingsView(() => go(prev === 'settings' ? 'library' : prev)) };
+  globals ||= { library: libraryView(go), settings: settingsView(() => go(prev === 'settings' ? 'library' : prev)), brainstorm: brainstormView(() => go(backTarget())), words: wordsView(() => go(backTarget())) };
+  views = { ...globals };
   if (S.book) {
     views.write = createWrite(go);
     views.plan = planView(go, openChapter);
@@ -51,9 +57,9 @@ function render() {
   applyTheme();
   if ((S.book?.id || null) !== builtFor) build();
   const view = views[S.view] ? S.view : 'library';
-  const inBook = !!S.book && view !== 'library' && view !== 'settings';
-  const navBtn = ([v, label, ico]) => h('button', { 'aria-current': S.view === v ? 'page' : null, onClick: () => go(v), disabled: !S.book && v !== 'library' }, h('span', { class: 'pill', html: icon(ico) }), label);
-  const railItems = [['library', 'Library', 'library'], ...(S.book ? NAV : []), ['settings', 'Settings', 'settings']];
+  const inBook = !!S.book && !GLOBAL.has(view);
+  const navBtn = ([v, label, ico]) => h('button', { 'aria-current': S.view === v ? 'page' : null, onClick: () => go(v), disabled: !S.book && !GLOBAL.has(v) }, h('span', { class: 'pill', html: icon(ico) }), label);
+  const railItems = [['library', 'Library', 'library'], ['brainstorm', 'Brainstorm', 'brain'], ['words', 'Words', 'dict'], ...(S.book ? NAV : []), ['settings', 'Settings', 'settings']];
   const rail = h('nav', { class: 'rail', 'aria-label': 'Main' }, h('img', { class: 'logo', src: 'logo.svg', alt: 'HyPen' }), railItems.map(navBtn));
   const main = h('main', { class: 'main' }, views[view].el, inBook ? h('nav', { class: 'nav', 'aria-label': 'Sections' }, NAV.map(navBtn)) : null);
   app.replaceChildren(h('div', { class: 'shell' }, rail, main));
@@ -61,10 +67,33 @@ function render() {
   if (view === 'write') requestAnimationFrame(() => views.write.editor.scanNow());
 }
 
-// keep layout above the on-screen keyboard
+// Keep the layout above the on-screen keyboard. Three signals, whichever the platform provides:
+// the window shrinks (nothing to do), the visual viewport shrinks, or Android tells us the keyboard height.
 const vv = window.visualViewport;
-const fit = () => document.documentElement.style.setProperty('--vh', (vv ? vv.height : innerHeight) + 'px');
+let maxInner = innerHeight;
+const fit = () => {
+  const base = vv ? vv.height : innerHeight;
+  maxInner = Math.max(maxInner, innerHeight);
+  const windowShrunk = maxInner - innerHeight > 80, native = window.__nativeKb || 0;
+  const vh = native && !windowShrunk && innerHeight - base < 40 ? Math.min(base, innerHeight - native) : base;
+  document.documentElement.style.setProperty('--vh', Math.round(vh) + 'px');
+};
+window.__setNativeKb = (px) => { window.__nativeKb = +px || 0; fit(); };
 vv?.addEventListener('resize', fit); addEventListener('resize', fit); fit();
+
+// Back button / swipe: close the top-most layer, else step back one screen, else let the app exit.
+function navBack() {
+  if (popBack()) return true;
+  const pop = document.querySelector('.pop');
+  if (pop) { pop.remove(); return true; }
+  const v = S.view;
+  if (v === 'library') return false;
+  if (GLOBAL.has(v)) { go(backTarget()); return true; }
+  if (v === 'write') { if (views.write?.back?.()) return true; go('library'); return true; }
+  go('write');
+  return true;
+}
+window.__hypenBack = navBack;
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 on('settings', applyTheme);
 

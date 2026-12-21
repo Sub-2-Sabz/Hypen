@@ -1,4 +1,5 @@
 // Small reusable UI toolkit: element builder, icons, sheets, menus, toasts.
+import { pushBack } from './back.js';
 // Let callers pass conditionals (null/false) and nested arrays to append/replaceChildren.
 for (const m of ['append', 'prepend', 'replaceChildren']) {
   const orig = Element.prototype[m];
@@ -59,6 +60,14 @@ const P = {
   external: 'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6', file: 'M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6', focus: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5',
   chev: 'M9 6l6 6-6 6', upload: 'M12 16V4 M6 10l6-6 6 6 M4 20h16', chat: 'M4 5h16v11H9l-5 4z', tag: 'M3 12V4h8l10 10-8 8z M7.5 8.5h.01',
   up2: 'M12 19V5 M6 11l6-6 6 6', down2: 'M12 5v14 M6 13l6 6 6-6', edit: 'M4 20l1.2-4.2L16 5a2.1 2.1 0 0 1 3 3L8.2 18.8 4 20z',
+  dict: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z M5 17a3 3 0 0 1 3-3h11 M9 8h6',
+  bulb: 'M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
+  flame: 'M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-6 1-9z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2',
+  book: 'M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z M5 18a2 2 0 0 1 2-2h12',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18',
+  home: 'M4 11l8-7 8 7 M6 10v10h12V10', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  stats: 'M5 20V10 M12 20V4 M19 20v-7', shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z', brain: 'M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a2 2 0 0 0-3-1z M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1',
   sub: 'M5 5l8 10 M13 5L5 15 M16 17h4l-4 4h4', sup: 'M5 8l8 10 M13 8L5 18 M16 3h4l-4 4h4',
 };
 export const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n] || P.more}"${n === 'more' ? ' stroke-width="3"' : ''}/></svg>`;
@@ -72,8 +81,17 @@ const layer = () => document.getElementById('layer');
 /** Bottom sheet on phones, dialog on larger screens. */
 export function sheet({ title, body, actions, cls = '', onClose }) {
   const scrim = h('div', { class: 'scrim' });
-  const close = () => { el.remove(); scrim.remove(); document.removeEventListener('keydown', esc); onClose?.(); };
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true; unback(); document.removeEventListener('keydown', esc);
+    el.classList.add('leaving'); scrim.classList.add('leaving');
+    const done = () => { el.remove(); scrim.remove(); };
+    matchMedia('(prefers-reduced-motion: reduce)').matches ? done() : setTimeout(done, 170);
+    onClose?.();
+  };
   const esc = (e) => e.key === 'Escape' && close();
+  const unback = pushBack(close);
   const el = h('div', { class: `sheet ${cls}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Dialog' },
     title && h('div', { class: 'sh' }, title),
     h('div', { class: 'sb' }, body),

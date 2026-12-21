@@ -3,15 +3,19 @@ import { core } from './bridge.js';
 import { Editor, buildMap, offsetOf } from './editor.js';
 const buildText = (n) => buildMap(n).text;
 import { h, ic, icon, iconBtn, btn, sheet, menu, toast, field, input, textarea, seg, fmt, bars, confirmSheet, debounce } from './lib.js';
-import { S, on, emit, touch, chapter, addChapter, moveChapter, deleteChapter, bookWords, logWords, snapshot, knownWords, saveSettings, writtenToday } from './state.js';
+import { S, countWords, on, emit, touch, chapter, addChapter, moveChapter, deleteChapter, bookWords, logWords, snapshot, knownWords, saveSettings, writtenToday } from './state.js';
 import { aiReady, ask, findings, setFindings, localContinuity, storyCheck, allFindings, onFindings } from './ai.js';
 import { createChat } from './chat.js';
 import { applyTypography, typographySheet, fontPicker } from './typography.js';
 import { ensureFont } from './fonts.js';
 import { startSync, stopSync, syncInfo, startHosting, randomRoom } from './collab.js';
 import { isNative } from './bridge.js';
+import { exportSheet } from './exporter.js';
+import { wordsSheet, wordsPanel } from './words.js';
+import { bookDetailsSheet } from './bookmeta.js';
+import { pushBack } from './back.js';
 
-export const countWords = (t) => t.split(/[\s\u2014]+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
+export { countWords };
 const SWATCH = ['#000000', '#5b5b5b', '#9e9e9e', '#ffffff', '#c92a2a', '#e8590c', '#f08c00', '#2f9e44', '#1971c2', '#6741d9', '#c2255c', '#0b7285'];
 
 export function createWrite(go) {
@@ -92,8 +96,55 @@ export function createWrite(go) {
   const syncMq = () => view.querySelectorAll('.chapters-btn').forEach(b => b.classList.toggle('hide', mq.matches));
   mq.addEventListener('change', () => { syncMq(); renderSide(); });
 
+  /** Re-read the open chapter after something else (the AI chat) changed it. Never flushes the stale editor over it. */
+  function reloadChapter() {
+    const c = chapter(); if (!c || loaded !== c.id) return;
+    title.value = c.title;
+    ed.setHtml(c.html);
+    state.options = []; state.ghost = '';
+    ed.scanNow(); renderAll();
+  }
+  /** The word under the caret, or the selected word(s), with its sentence. Selects it so it can be replaced. */
+  function wordTarget() {
+    let sel = ed.selectionText().trim(), range = null;
+    if (!sel) {
+      const off = ed.caretOffset(), t = ed.text();
+      if (off == null) return null;
+      const re = /[\p{L}\p{N}][\p{L}\p{N}'\u2019-]*/gu;
+      for (let m; (m = re.exec(t));) if (off >= m.index && off <= m.index + m[0].length) { ed.select(m.index, m.index + m[0].length, false); sel = m[0]; break; }
+      if (!sel) return null;
+    }
+    if (getSelection().rangeCount) range = getSelection().getRangeAt(0).cloneRange();
+    const text = ed.text(), at = text.indexOf(sel), around = at < 0 ? sel : text.slice(Math.max(0, at - 160), at + sel.length + 160);
+    const sentence = (around.split(/(?<=[.!?])\s+/).find(x => x.includes(sel)) || around).trim();
+    return { word: sel.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''), sentence, range };
+  }
+  function wordsHere() {
+    const t = wordTarget() || { word: '', sentence: '', range: null };
+    const sh = wordsSheet({ word: t.word, sentence: t.sentence, onUse: (w) => {
+      sh.close(); ed.focus();
+      if (t.range) { const g = getSelection(); g.removeAllRanges(); g.addRange(t.range); document.execCommand('insertText', false, w); }
+      else ed.insertAtCaret(w);
+    } });
+  }
+  let focusOff = null;
+  function focusMode() {
+    view.classList.add('focus');
+    const exit = h('button', { class: 'focus-exit sl', onClick: () => off() }, ic('close'), 'Exit focus');
+    document.body.append(exit);
+    const unback = pushBack(() => off());
+    const off = () => { unback(); view.classList.remove('focus'); exit.remove(); focusOff = null; ed.focus(); };
+    focusOff = off;
+  }
+
   function moreMenu() {
     menu([
+      { icon: 'download', label: 'Export', sub: 'Word, PDF, EPUB and more', onSelect: () => exportSheet(S.book, { chapterId: loaded, flush }) },
+      { icon: 'dict', label: 'Words', sub: 'Dictionary, thesaurus, wiki and better words', onSelect: wordsHere },
+      { icon: 'brain', label: 'Brainstormer', sub: 'Ask about all your books', onSelect: () => { flush(); go('brainstorm'); } },
+      { icon: 'eye', label: 'Focus mode', sub: 'Hide everything but the page', onSelect: focusMode },
+      { icon: 'image', label: 'Book details and style', sub: 'Cover, genres, tense and point of view', onSelect: () => bookDetailsSheet(S.book, renderBar) },
+      { divider: true },
       { icon: 'wand', label: 'Auto format chapter', sub: 'Quotes, dashes, spacing, capitals', onSelect: async () => { const n = await ed.autoFormat(); toast(n ? 'Chapter formatted.' : 'Nothing to fix.'); } },
       { icon: 'ai', label: 'Check story now', sub: aiReady() ? 'Look for plot holes and contradictions' : 'Needs an AI key in Settings', onSelect: runCheck },
       { icon: 'people', label: 'Collaborate', sub: 'Write with others live', onSelect: collabSheet },
@@ -240,6 +291,7 @@ export function createWrite(go) {
     if (sel && sel.trim().length > 1) {
       const rw = (label, instruction) => h('button', { class: 'chip sl', onClick: () => rewrite(instruction) }, label);
       left.append(h('span', { class: 't-small muted', style: { flex: 'none' } }, 'Selected:'), rw('Fix grammar', 'Fix grammar and spelling only'), rw('Tighter', 'Make it tighter and cut filler'), rw('Vivid', 'Make it more vivid with concrete sensory detail'), rw('Expand', 'Expand with a little more detail'), h('button', { class: 'chip sl', onClick: customRewrite }, 'Custom…'));
+      if (sel.trim().split(/\s+/).length <= 3) left.append(h('button', { class: 'chip sl primary', onClick: wordsHere }, ic('dict'), 'Words'));
     } else if (state.ghost || state.options.length) {
       if (state.ghost) left.append(h('button', { class: 'chip sl primary', onClick: acceptGhost }, ic('check'), 'Accept'), h('button', { class: 'chip sl', 'aria-label': 'Dismiss suggestion', onClick: () => { ed.clearGhost(); state.ghost = ''; renderAssist(); } }, ic('close')));
       left.append(...state.options.map(o => h('button', { class: 'chip suggest sl', onClick: () => acceptOption(o) }, o)));
@@ -406,19 +458,24 @@ export function createWrite(go) {
   }
   function onInsert(text) { ed.focus(); ed.insertAtCaret(text.trim()); toast('Inserted at your cursor.'); }
   function chatSheet(existing) {
-    const c = existing || createChat({ go, onInsert, compact: true });
+    const c = existing || createChat({ go, onInsert, compact: true, flush, refresh: reloadChapter });
     const sh = sheet({ title: 'Chat with your co-writer', cls: 'tall chat-sheet', body: c.el, actions: (close) => [btn('Clear', () => c.clear(), 'text'), btn('Done', close)] });
     c.draw();
     return sh;
   }
   function issuesSheet() { const p = issuesPanel(() => s.close()); const s = sheet({ title: 'Checks', body: p }); }
-  let sideTab = 'checks', sideChat = null;
+  let sideTab = 'checks', sideChat = null, sideWords = null;
   function renderSide() {
     if (!mq.matches) { leftEl.replaceChildren(); rightEl.replaceChildren(); return; }
     leftEl.replaceChildren(h('div', { class: 'sect' }, 'Chapters'), h('div', { class: 'scroll' }, chapterList()));
-    const tabs = seg([['checks', 'Checks'], ['chat', 'Chat']], sideTab, v => { sideTab = v; renderSide(); });
+    const tabs = seg([['checks', 'Checks'], ['chat', 'Chat'], ['words', 'Words']], sideTab, v => { sideTab = v; renderSide(); });
+    if (sideTab === 'words') {
+      sideWords ||= wordsPanel({ compact: true, onUse: (w) => { ed.focus(); ed.insertAtCaret(w); } });
+      rightEl.replaceChildren(h('div', { style: { padding: '12px 12px 4px' } }, tabs), h('div', { class: 'scroll', style: { padding: '0 12px 12px' } }, sideWords.el));
+      return;
+    }
     if (sideTab === 'chat') {
-      sideChat ||= createChat({ go, onInsert, compact: true });
+      sideChat ||= createChat({ go, onInsert, compact: true, flush, refresh: reloadChapter });
       rightEl.replaceChildren(h('div', { style: { padding: '12px 12px 4px' } }, tabs), sideChat.el);
       sideChat.draw();
       return;
@@ -473,7 +530,7 @@ export function createWrite(go) {
     setFindings('ai', findings.ai); paintStory();
   }
   function askAbout(f) {
-    const c = createChat({ go, onInsert, compact: true });
+    const c = createChat({ go, onInsert, compact: true, flush, refresh: reloadChapter });
     chatSheet(c);
     c.send(`About this warning in my chapter: "${f.msg}"${f.quote ? ` (the passage: “${f.quote}”)` : ''}. Is it a real problem, and how could I fix it?`);
   }
@@ -553,5 +610,5 @@ export function createWrite(go) {
   on('settings', applySettings);
   applySettings();
   syncMq();
-  return { el: view, load, flush, editor: ed, show: () => { renderBar(); renderAssist(); renderSide(); syncMq(); } };
+  return { el: view, load, flush, editor: ed, reload: reloadChapter, back: () => { if (!findEl.classList.contains('hide')) { toggleFind(); return true; } return false; }, show: () => { renderBar(); renderAssist(); renderSide(); syncMq(); } };
 }

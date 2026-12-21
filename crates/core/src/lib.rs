@@ -9,6 +9,7 @@ pub mod format;
 pub mod html;
 pub mod http;
 pub mod import;
+pub mod style;
 pub mod json;
 pub mod relay;
 pub mod spell;

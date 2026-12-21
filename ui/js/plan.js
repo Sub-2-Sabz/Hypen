@@ -1,4 +1,5 @@
 // Project planner: board, outline, story bible and goals.
+import { extractBlocks } from './md.js';
 import { h, ic, icon, iconBtn, btn, sheet, menu, toast, field, input, textarea, select, seg, fmt, uid, confirmSheet, bars } from './lib.js';
 import { S, touch, chapter, bookWords, writtenToday, streak } from './state.js';
 import { aiReady, ask } from './ai.js';
@@ -80,8 +81,8 @@ export function planView(go, openChapter) {
     toast('Thinking…');
     try {
       const last = S.book.chapters.map(c => c.text || '').join('\n').slice(-3000);
-      const r = await ask('chat', { messages: [{ role: 'user', content: 'Suggest 5 possible next plot beats for this story. One per line, format "Title: one sentence". No numbering, no extra commentary.' }], before: last });
-      const lines = r.text.split('\n').map(l => l.replace(/^[\s\-*\d.)]+/, '').trim()).filter(l => l.includes(':')).slice(0, 6);
+      const r = await ask('chat', { messages: [{ role: 'user', content: 'Suggest 5 possible next plot beats for this story. One per line, format "Title: one sentence". No numbering, no extra commentary.' }], before: last, edit_mode: 'off' });
+      const lines = extractBlocks(r.text).text.split('\n').map(l => l.replace(/^[\s\-*\d.)]+/, '').trim()).filter(l => l.includes(':')).slice(0, 6);
       sheet({ title: 'Suggested beats', body: h('div', { class: 'list' }, lines.map(l => h('button', { class: 'li sl', onClick: () => { const [t, ...rest] = l.split(':'); S.book.plan.beats.push({ id: uid(), title: t.replace(/\*+/g, '').trim(), text: rest.join(':').trim(), chapterId: '' }); touch(); draw(); toast('Beat added.'); } }, h('span', { class: 'grow' }, l)))), actions: (close) => [btn('Done', close, 'text')] });
     } catch (e) { toast(e.message); }
   }

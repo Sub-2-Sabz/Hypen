@@ -1,6 +1,7 @@
 // Settings: appearance, autocorrect, AI, dictionary.
 import { ask } from './ai.js';
-import { h, ic, icon, iconBtn, btn, sheet, toast, field, input, select, seg, switchRow, fmt } from './lib.js';
+import { h, ic, icon, iconBtn, btn, sheet, toast, field, input, textarea, select, seg, switchRow, fmt } from './lib.js';
+import { TONES, LENGTHS, INITIATIVE, EDIT_MODES } from './aictx.js';
 import { S, saveSettings } from './state.js';
 import { PRESETS, presetOf, applyPreset, listModels } from './providers.js';
 import { typographySheet } from './typography.js';
@@ -46,6 +47,20 @@ export function settingsView(back) {
         sw('Auto-fix with undo', 'Polish each finished sentence. One tap undoes it.', 'ai.autofix', ai.autofix),
         sw('Suggestion options', 'Also offer three alternative continuations', 'ai.live', ai.live),
         h('div', { style: { padding: '0 16px' } }, field('Suggest after I pause for', select([['1000', '1 second'], ['1500', '1.5 seconds'], ['2500', '2.5 seconds'], ['4000', '4 seconds']], String(ai.delay || 1500), v => set('ai.delay', +v)))),
+        h('div', { class: 'sect' }, 'AI editing'),
+        h('div', { style: { padding: '0 16px' } }, h('p', { class: 't-small muted', style: { marginBottom: '10px' } }, 'Whether the chat and the Brainstormer may change your chapters, details and books. Every change is saved to Version history first.'),
+          seg(EDIT_MODES, ai.edit || 'off', v => set('ai.edit', v))),
+        h('div', { class: 'sect' }, 'You and your AI'),
+        h('div', { style: { padding: '0 16px' }, class: 'stack' },
+          h('p', { class: 't-small muted' }, 'The AI reads this in every chat and suggestion, so it works the way you do.'),
+          field('Your name', input({ value: s.persona.name, placeholder: 'What should it call you?', onChange: e => set('persona.name', e.target.value.trim()) })),
+          field('About you and your writing', textarea({ rows: 3, value: s.persona.about, placeholder: 'e.g. I write LitRPG with dry humour. Readers are mostly teenagers.', onChange: e => set('persona.about', e.target.value.trim()) })),
+          field('Tone', select(TONES, s.persona.tone, v => set('persona.tone', v))),
+          field('Reply length', select(LENGTHS, s.persona.length, v => set('persona.length', v))),
+          field('When something is unclear', select(INITIATIVE, s.persona.initiative, v => set('persona.initiative', v))),
+          field('Spelling in what it writes', seg([['auto', 'Match book'], ['us', 'US'], ['uk', 'UK']], s.persona.dialect, v => set('persona.dialect', v))),
+          field('Content', select([['any', 'No preference'], ['clean', 'Keep it clean'], ['mature', 'Mature themes are fine']], s.persona.rating, v => set('persona.rating', v))),
+          field('Standing instructions', textarea({ rows: 3, value: s.persona.notes, placeholder: 'e.g. Never use the word “suddenly”. Keep dialogue punchy.', onChange: e => set('persona.notes', e.target.value.trim()) }))),
         h('div', { class: 'sect' }, 'Profile'),
         h('div', { style: { padding: '0 16px' } }, field('Pen name', input({ value: s.author, placeholder: 'Used for new books', onChange: e => set('author', e.target.value.trim()) }))),
         h('div', { class: 'sect' }, `Dictionary (${fmt(s.dict.length)} words)`),

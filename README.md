@@ -23,3 +23,11 @@ The `src-tauri` shell was written without network access and has not been compil
 
 ## Limits
 PDF export is Latin-only. `.doc` is RTF content. No cloud sync or comments yet.
+
+## Added in 0.3
+- **Brainstormer** (main menu): an AI chat that sees every book, helps plan new ones and can create or edit them when you allow it (Settings > AI editing: Off / Ask me first / Allow directly). Every AI edit is saved to Version history first and can be undone.
+- **Words**: definitions, synonyms, rhymes, "means like" search and Wikipedia (online), plus an offline writer's word bank and AI suggestions that fit your sentence.
+- **Writing style per book**: tense, point of view and spelling are detected (or set in Details) and sent with every AI request.
+- **You and your AI**: name, tone, reply length and standing instructions.
+- **Export** is in the library menu, the editor's More menu and the Publish tab.
+- Android: back button steps back through sheets and screens (press twice on the library to exit), the keyboard lifts sheets, and the system bars match the theme.

@@ -7,11 +7,15 @@ export const DEFAULTS = {
   font: 'Book serif', paraGap: 0.7, letterSpacing: 0, tone: 'auto', justify: false, hyphens: false,
   autocorrect: { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, aggressive: false },
   spell: true, style: true,
-  ai: { preset: '', provider: 'openai', key: '', model: '', base_url: '', live: true, check: true, ghost: true, autofix: true, delay: 1500, fetched: {} },
+  ai: { preset: '', provider: 'openai', key: '', model: '', base_url: '', live: true, check: true, ghost: true, autofix: true, delay: 1500, fetched: {}, edit: 'ask' },
+  persona: { name: '', about: '', tone: 'balanced', length: 'normal', initiative: 'ask', dialect: 'auto', rating: 'any', notes: '' },
+  home: { hideTips: false },
   dict: [], author: '', dailyGoal: 500, collabName: '', relayUrl: '',
 };
 
-export const S = { settings: structuredClone(DEFAULTS), books: [], book: null, chapterId: null, view: 'library' };
+export const countWords = (t) => t.split(/[\s\u2014]+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
+
+export const S = { settings: structuredClone(DEFAULTS), books: [], book: null, chapterId: null, view: 'library', brainstorm: { messages: [], focus: null } };
 export const bus = new EventTarget();
 export const emit = (n, d) => bus.dispatchEvent(new CustomEvent(n, { detail: d }));
 export const on = (n, f) => bus.addEventListener(n, e => f(e.detail));
@@ -25,13 +29,15 @@ const merge = (base, extra) => {
 export async function loadAll() {
   S.settings = merge(DEFAULTS, await kvGet('settings'));
   S.books = (await kvAll('book:')).sort((a, b) => b.updated - a.updated);
+  S.brainstorm = { messages: [], focus: null, ...(await kvGet('brainstorm') || {}) };
+  for (const b of S.books) b.style ||= { tense: 'auto', pov: 'auto', dialect: 'auto', notes: '' };
 }
 export const saveSettings = debounce(() => { kvSet('settings', S.settings); emit('settings'); }, 200);
 
 export const newChapter = (title = 'Untitled chapter') => ({ id: uid(), title, html: '<p><br></p>', text: '', words: 0, notes: '' });
 export function newBook(title, author) {
   const b = { id: uid(), title: title || 'Untitled novel', author: author || S.settings.author || '', created: Date.now(), updated: Date.now(),
-    chapters: [newChapter('Chapter 1')], bible: { cast: [], places: [], lore: '' }, plan: { tasks: [], beats: [], goal: { total: 80000 } }, log: {}, versions: [] };
+    chapters: [newChapter('Chapter 1')], style: { tense: 'auto', pov: 'auto', dialect: 'auto', notes: '' }, bible: { cast: [], places: [], lore: '' }, plan: { tasks: [], beats: [], goal: { total: 80000 } }, log: {}, versions: [] };
   S.books.unshift(b);
   persist.flush(b);
   return b;

@@ -6,7 +6,49 @@ fn s(j: &Json, k: &str) -> String {
     j.get(k).as_str().trim().to_string()
 }
 
-const VOICE: &str = "You are HyPen, a sharp, unobtrusive co-writer for novelists. Protect the author's voice. Never lecture.";
+const VOICE: &str = "You are HyPen, a sharp, unobtrusive co-writer for novelists. Protect the author's voice. Never lecture. \
+Ground rules: the manuscript and the 'Book facts' below are the truth. Never invent plot facts, names or backstory that are not in the material you were given; \
+if something is unknown, say so or ask one short question instead of assuming. Always follow the book's tense, point of view and spelling dialect exactly.";
+
+/// Formatting + action protocol appended to chat-like tasks. The UI renders a small markdown subset.
+const FORMAT_RULES: &str = "\n\nHow your reply is displayed: a small markdown subset is rendered: **bold**, *italic*, `code`, '## ' headings, '- ' bullets, '1. ' numbered lists, '> ' quotes, '---' rules and pipe tables. \
+Callouts start a line with '!tip ', '!idea ' or '!warn '. Use them sparingly. Never use HTML, nested bullets or emoji walls. Keep replies short; use a list or table only when it helps. \
+Show text meant to go into the manuscript inside a '> ' quote block so the writer can tell it apart. \
+End with at most one fenced block: ```hypen-chips with a JSON array of up to 3 short follow-up replies the writer might tap (only when useful).";
+
+fn actions_rules(mode: &str, library: bool) -> String {
+    match mode {
+        "ask" | "auto" => format!(
+            "\n\nYou may change the manuscript, but only when the writer asked for an edit, a fix or new content. Put changes in ONE fenced block named hypen-actions holding a JSON array, after your explanation. \
+Action shapes (chapter is the exact chapter title; 'find' must be copied exactly from the text, short but unique):\n\
+{{\"type\":\"replace\",\"chapter\":\"...\",\"find\":\"...\",\"with\":\"...\",\"why\":\"...\"}}\n\
+{{\"type\":\"insert_after\",\"chapter\":\"...\",\"find\":\"anchor text\",\"text\":\"...\"}}\n\
+{{\"type\":\"append\",\"chapter\":\"...\",\"text\":\"...\"}}\n\
+{{\"type\":\"new_chapter\",\"title\":\"...\",\"text\":\"...\",\"after\":\"chapter title or empty\"}}\n\
+{{\"type\":\"details\",\"synopsis\":\"...\",\"genres\":[\"...\"],\"tense\":\"past|present\",\"pov\":\"first|second|third\"}}{}\
+Make the smallest edit that does the job and keep the author's voice and tense. Never put actions in the block unless the writer asked.{}",
+            if library { "\n{\"type\":\"new_book\",\"title\":\"...\",\"genres\":[\"...\"],\"synopsis\":\"...\",\"tense\":\"past\",\"pov\":\"third\",\"chapters\":[{\"title\":\"...\",\"summary\":\"...\"}]}\nFor an action on an existing book add \"book\":\"exact book title\"." } else { "" },
+            if mode == "auto" { " The writer has allowed direct edits, so they are applied immediately; be careful and precise." } else { " The writer will review each change before it is applied." }
+        ),
+        _ => "\n\nYou cannot edit the manuscript from this chat right now. If the writer wants a direct edit, give them the text to copy and mention they can allow editing in Settings.".to_string(),
+    }
+}
+
+/// Everything the model must treat as fixed: book facts, writing style, author preferences, bible, outline.
+fn context(p: &Json) -> String {
+    let mut ctx = String::new();
+    let meta = s(p, "meta");
+    if !meta.is_empty() { ctx.push_str(&format!("\n\nBook facts:\n{meta}")); }
+    let style = s(p, "style");
+    if !style.is_empty() { ctx.push_str(&format!("\n\nWriting style (follow exactly):\n{style}")); }
+    let persona = s(p, "persona");
+    if !persona.is_empty() { ctx.push_str(&format!("\n\nAbout the writer and how they want you to work:\n{persona}")); }
+    let bible = s(p, "bible");
+    if !bible.is_empty() { ctx.push_str(&format!("\n\nStory bible:\n{bible}")); }
+    let outline = s(p, "outline");
+    if !outline.is_empty() { ctx.push_str(&format!("\n\nPlanned outline:\n{outline}")); }
+    ctx
+}
 
 /// Keep only the text near the caret so live calls stay fast and cheap.
 pub fn window(text: &str, max_chars: usize) -> String {
@@ -18,12 +60,7 @@ pub fn window(text: &str, max_chars: usize) -> String {
 }
 
 fn prompt(task: &str, p: &Json) -> (String, Vec<(String, String)>, u32) {
-    let bible = s(p, "bible");
-    let outline = s(p, "outline");
-    let mut ctx = if bible.is_empty() { String::new() } else { format!("\n\nStory bible:\n{bible}") };
-    if !outline.is_empty() {
-        ctx.push_str(&format!("\n\nPlanned outline:\n{outline}"));
-    }
+    let ctx = context(p);
     let before = window(p.get("before").as_str(), 3000);
     match task {
         "suggest" => (
@@ -51,6 +88,11 @@ fn prompt(task: &str, p: &Json) -> (String, Vec<(String, String)>, u32) {
             vec![("user".into(), format!("Earlier text (summary or excerpt):\n{}\n\nNew text to check:\n{}", s(p, "earlier"), p.get("text").as_str()))],
             900,
         ),
+        "words" => (
+            format!("{VOICE} The writer wants better word choices. Give 8 alternatives for the target word that fit the sentence's tense, tone and register, best first. One per line in the form `word - 3 to 6 word nuance`. No numbering, no intro, no extra text.{ctx}"),
+            vec![("user".into(), format!("Target word: {}\nSentence: {}\nWhat they want: {}", s(p, "word"), s(p, "sentence"), if s(p, "want").is_empty() { "a stronger, more precise word".to_string() } else { s(p, "want") }))],
+            320,
+        ),
         _ => {
             let mut msgs: Vec<(String, String)> = p
                 .get("messages")
@@ -62,11 +104,22 @@ fn prompt(task: &str, p: &Json) -> (String, Vec<(String, String)>, u32) {
             if msgs.is_empty() {
                 msgs.push(("user".into(), "Hello".into()));
             }
+            let mode = if s(p, "edit_mode").is_empty() { "off".to_string() } else { s(p, "edit_mode") };
+            if task == "brainstorm" {
+                let library = window(p.get("library").as_str(), 14000);
+                let sys = format!(
+                    "{VOICE} You are the writer's brainstorming partner across their whole library. You can see every book below. Help them plan new books, find problems in existing ones, answer questions about their stories, compare projects and decide what to write next. \
+When asked about a book, use only what the library overview shows; if you need more detail than it gives, say which chapter you need and ask the writer to open it or to focus that book. Be concrete and brief.{ctx}\n\nLibrary:\n{library}{}{}",
+                    FORMAT_RULES, actions_rules(&mode, true)
+                );
+                return (sys, msgs, 1400);
+            }
             let cur = s(p, "before");
             let earlier = window(p.get("earlier").as_str(), 6000);
             let ctx = if earlier.is_empty() { ctx } else { format!("{ctx}\n\nThe book so far (excerpts per chapter):\n{earlier}") };
-            let sys = format!("{VOICE} Answer as a writing partner: brainstorm, plan, critique, or draft when asked. Be concrete and brief.{ctx}{}", if cur.is_empty() { String::new() } else { format!("\n\nCurrent chapter (end):\n{}", window(&cur, 2500)) });
-            (sys, msgs, 1000)
+            let sys = format!("{VOICE} Answer as a writing partner: brainstorm, plan, critique, or draft when asked. Be concrete and brief.{ctx}{}{}{}",
+                if cur.is_empty() { String::new() } else { format!("\n\nCurrent chapter (end):\n{}", window(&cur, 2500)) }, FORMAT_RULES, actions_rules(&mode, false));
+            (sys, msgs, 1400)
         }
     }
 }

@@ -1,6 +1,7 @@
 // Book details: cover, genres, tags, synopsis. Shared by the library and the publish screen.
 import { h, ic, icon, btn, sheet, toast, field, input, textarea, select, seg } from './lib.js';
 import { S, touch } from './state.js';
+import { effectiveStyle, detectStyle } from './aictx.js';
 import { pickFile } from './bridge.js';
 import { stack } from './fonts.js';
 
@@ -14,16 +15,29 @@ const STATUS = [['ongoing', 'Ongoing'], ['completed', 'Completed'], ['hiatus', '
 
 export const COVER_W = 600, COVER_H = 800;
 
-/** Crop an image file to the cover shape and shrink it. Returns a JPEG data URL. */
-export async function coverFromFile(file) {
+/**
+ * Fit an image into the cover shape and shrink it. Returns a JPEG data URL.
+ * mode "fit" (default) keeps the whole image on a blurred copy of itself so nothing is cut off;
+ * mode "fill" crops it to 3:4.
+ */
+export async function coverFromFile(file, mode = 'fit') {
   const bmp = await createImageBitmap(file);
   const c = document.createElement('canvas');
   c.width = COVER_W; c.height = COVER_H;
   const g = c.getContext('2d');
-  const k = Math.max(COVER_W / bmp.width, COVER_H / bmp.height);
-  const w = bmp.width * k, hgt = bmp.height * k;
+  const cover = Math.max(COVER_W / bmp.width, COVER_H / bmp.height);
+  const draw = (k, filter) => {
+    const w = bmp.width * k, hgt = bmp.height * k;
+    g.filter = filter || 'none';
+    g.drawImage(bmp, (COVER_W - w) / 2, (COVER_H - hgt) / 2, w, hgt);
+    g.filter = 'none';
+  };
   g.fillStyle = '#000'; g.fillRect(0, 0, COVER_W, COVER_H);
-  g.drawImage(bmp, (COVER_W - w) / 2, (COVER_H - hgt) / 2, w, hgt);
+  if (mode === 'fill') draw(cover);
+  else {
+    draw(cover * 1.1, 'blur(28px) brightness(.55)');
+    draw(Math.min(COVER_W / bmp.width, COVER_H / bmp.height));
+  }
   bmp.close?.();
   return c.toDataURL('image/jpeg', 0.88);
 }
@@ -86,30 +100,50 @@ function chips(options, selected, onChange, { custom = true, placeholder = 'Add 
 /** Cover picker block: preview plus the three ways to set it. `get`/`set` read and write the data URL. */
 export function coverEditor(get, set, getTitle, getAuthor) {
   const prev = h('div', { class: 'cover-preview' });
-  let style = 'ink';
+  let style = 'ink', mode = 'fit', lastFile = null;
+  const apply = async () => { try { set(await coverFromFile(lastFile, mode)); draw(); } catch { toast('That image could not be opened.'); } };
   const draw = () => {
     const c = get();
     prev.style.backgroundImage = c ? `url(${c})` : '';
     prev.classList.toggle('empty', !c);
     prev.replaceChildren(c ? null : h('span', { class: 'muted t-small' }, 'No cover yet'));
     actions.replaceChildren(
-      btn(c ? 'Replace image' : 'Choose image', async () => { const f = await pickFile('image/*'); if (!f) return; try { set(await coverFromFile(f)); draw(); } catch { toast('That image could not be opened.'); } }, 'tonal', 'image'),
+      btn(c ? 'Replace image' : 'Choose image', async () => { const f = await pickFile('image/*'); if (!f) return; lastFile = f; await apply(); }, 'tonal', 'image'),
+      lastFile && seg([['fit', 'Whole image'], ['fill', 'Fill cover']], mode, v => { mode = v; apply(); }),
       btn('Design one', () => { set(designCover(getTitle(), getAuthor(), style)); draw(); }, 'outlined'),
       c && btn('Remove', () => { set(''); draw(); }, 'text'));
   };
   const actions = h('div', { class: 'row wrap' });
   const styles = h('div', { class: 'row wrap' }, COVER_STYLES.map(([k, label, bg, fg]) => h('button', { class: 'chip sl tone', style: { background: bg, color: fg }, 'aria-label': `Design a ${label} cover`, onClick: () => { style = k; set(designCover(getTitle(), getAuthor(), k)); draw(); } }, label)));
   draw();
-  return h('div', { class: 'row', style: { alignItems: 'flex-start', gap: '16px' } }, prev, h('div', { class: 'stack grow', style: { gap: '12px' } }, actions, h('div', { class: 't-label muted' }, 'Quick designs'), styles, h('p', { class: 't-small muted' }, 'Covers are cropped to 3:4, the shape Royal Road uses.')));
+  return h('div', { class: 'row', style: { alignItems: 'flex-start', gap: '16px' } }, prev, h('div', { class: 'stack grow', style: { gap: '12px' } }, actions, h('div', { class: 't-label muted' }, 'Quick designs'), styles, h('p', { class: 't-small muted' }, 'Covers are 3:4, the shape Royal Road uses. “Whole image” keeps every edge; “Fill cover” crops to fit.')));
 }
 
 /** The full details sheet for one book. */
 export function bookDetailsSheet(b, onSaved) {
   b.genres ||= []; b.tags ||= []; b.warnings ||= [];
-  const draft = { title: b.title, author: b.author || '', synopsis: b.synopsis || '', status: b.status || 'ongoing', type: b.type || 'original', cover: b.cover || '', genres: [...b.genres], tags: [...b.tags], warnings: [...b.warnings] };
+  b.style ||= { tense: 'auto', pov: 'auto', dialect: 'auto', notes: '' };
+  detectStyle(b).then(() => redrawStyle()).catch(() => {});
+  const draft = { style: { ...b.style }, title: b.title, author: b.author || '', synopsis: b.synopsis || '', status: b.status || 'ongoing', type: b.type || 'original', cover: b.cover || '', genres: [...b.genres], tags: [...b.tags], warnings: [...b.warnings] };
   const t = input({ value: draft.title, 'aria-label': 'Title' }), a = input({ value: draft.author, placeholder: 'Pen name' });
   const syn = textarea({ value: draft.synopsis, rows: 6, placeholder: 'What is it about? Royal Road shows this under your cover.', onInput: () => { count.textContent = `${syn.value.length} characters`; } });
   const count = h('span', { class: 't-small muted' }, `${draft.synopsis.length} characters`);
+  const styleBox = h('div', { class: 'stack card outlined' });
+  const redrawStyle = () => {
+    const e = effectiveStyle({ ...b, style: draft.style });
+    const tag = (x) => x.by === 'detected' && x.v !== 'unknown' ? ` · detected: ${x.v}` : '';
+    styleBox.replaceChildren(
+      h('div', { class: 't-title-m' }, 'Writing style'),
+      h('p', { class: 't-small muted' }, 'The AI follows these so it never drifts out of your tense or point of view. “Auto” reads it from your chapters.'),
+      h('div', { class: 't-label muted' }, 'Tense' + (draft.style.tense === 'auto' ? tag(e.tense) : '')),
+      seg([['auto', 'Auto'], ['past', 'Past'], ['present', 'Present']], draft.style.tense, v => { draft.style.tense = v; redrawStyle(); }),
+      h('div', { class: 't-label muted' }, 'Point of view' + (draft.style.pov === 'auto' ? tag(e.pov) : '')),
+      seg([['auto', 'Auto'], ['first', 'First'], ['second', 'Second'], ['third', 'Third']], draft.style.pov, v => { draft.style.pov = v; redrawStyle(); }),
+      h('div', { class: 't-label muted' }, 'Spelling'),
+      seg([['auto', 'Auto'], ['us', 'US'], ['uk', 'UK']], draft.style.dialect, v => { draft.style.dialect = v; redrawStyle(); }),
+      field('Style notes for the AI', textarea({ rows: 3, value: draft.style.notes, placeholder: 'e.g. Sarcastic first-person narrator. Short punchy paragraphs. No adverbs.', onInput: ev => { draft.style.notes = ev.target.value; } })));
+  };
+  redrawStyle();
   const body = h('div', { class: 'stack', style: { gap: '20px' } },
     coverEditor(() => draft.cover, v => draft.cover = v, () => t.value, () => a.value),
     field('Title', t), field('Author', a),
@@ -117,11 +151,12 @@ export function bookDetailsSheet(b, onSaved) {
     h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Genres'), chips(GENRES, draft.genres, v => draft.genres = v, { placeholder: 'Add a genre' })),
     h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Tags'), chips(TAGS, draft.tags, v => draft.tags = v, { placeholder: 'Add a tag' })),
     h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Content warnings'), chips(WARNINGS, draft.warnings, v => draft.warnings = v, { custom: false })),
+    styleBox,
     h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Status'), seg(STATUS, draft.status, v => draft.status = v)),
     h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Kind'), seg([['original', 'Original'], ['fanfic', 'Fan fiction']], draft.type, v => draft.type = v)));
   sheet({ title: 'Book details', cls: 'tall', body, actions: (close) => [btn('Cancel', close, 'text'), btn('Save', () => {
     if (!t.value.trim()) return toast('Give your book a title.');
-    Object.assign(b, { title: t.value.trim(), author: a.value.trim(), synopsis: syn.value.trim(), status: draft.status, type: draft.type, cover: draft.cover, genres: draft.genres, tags: draft.tags, warnings: draft.warnings });
+    Object.assign(b, { title: t.value.trim(), author: a.value.trim(), synopsis: syn.value.trim(), status: draft.status, type: draft.type, cover: draft.cover, genres: draft.genres, tags: draft.tags, warnings: draft.warnings, style: draft.style });
     touch(b); close(); onSaved?.();
   })] });
 }
