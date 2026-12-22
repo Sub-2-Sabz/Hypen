@@ -68,10 +68,24 @@ fn prompt(task: &str, p: &Json) -> (String, Vec<(String, String)>, u32) {
             vec![("user".into(), format!("Passage so far:\n{before}"))],
             220,
         ),
-        "ghost" => (
-            format!("{VOICE} Continue the passage from exactly where it stops. Reply with only the continuation: at most 30 words, finishing the current sentence and at most one more. Match voice, tense and point of view. No quotation marks around it, no commentary, never repeat the last words. If the passage stops mid-word, begin with the rest of that word.{ctx}"),
-            vec![("user".into(), format!("Passage so far:\n{before}"))],
-            90,
+        "ghost" => {
+            let (cap, tokens) = match s(p, "length").as_str() { "short" => (12, 48), "long" => (60, 190), _ => (30, 96) };
+            let avoid = s(p, "avoid");
+            (
+                format!("{VOICE} Continue the passage from exactly where it stops. Reply with only the continuation: at most {cap} words, finishing the current sentence{}. Match voice, tense and point of view. No quotation marks around it, no commentary, never repeat the last words. If the passage stops mid-word, finish the word first.{ctx}{}",
+                    if cap > 12 { " and at most one more" } else { "" },
+                    if avoid.is_empty() { String::new() } else { format!("\nThe writer rejected this continuation, so go in a clearly different direction: {avoid}") }),
+                vec![("user".into(), format!("Passage so far:\n{before}"))],
+                tokens,
+            )
+        }
+        "details" => (
+            format!("{VOICE} You are cataloguing a web novel from excerpts. Reply with JSON only, no commentary, in exactly this shape: \
+{{\"synopsis\":\"a 2 to 4 sentence back-cover blurb in present tense that hooks a reader and does not spoil the ending\",\"genres\":[\"up to 4, chosen only from the allowed genres\"],\"tags\":[\"up to 8, chosen only from the allowed tags\"],\"warnings\":[\"only warnings the excerpts clearly justify, from the allowed warnings\"],\"tense\":\"past or present\",\"pov\":\"first, second or third\",\"titles\":[\"up to 3 alternative title ideas\"]}}. \
+Use only what the excerpts show; never invent characters or plot. If the writer already has a synopsis, improve it instead of starting over.\n\nAllowed genres: {}\nAllowed tags: {}\nAllowed warnings: {}{ctx}",
+                s(p, "genres"), s(p, "tags"), s(p, "warnings")),
+            vec![("user".into(), format!("Existing synopsis: {}\n\nExcerpts from the book:\n{}", if s(p, "synopsis").is_empty() { "(none)".to_string() } else { s(p, "synopsis") }, window(p.get("earlier").as_str(), 9000)))],
+            600,
         ),
         "fix" => (
             format!("{VOICE} Correct spelling, grammar and punctuation without changing style or meaning. If nothing needs fixing, reply with the text unchanged. Reply with only the text.{ctx}"),

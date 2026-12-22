@@ -305,3 +305,17 @@ fn prompts_carry_style_persona_rules_and_actions() {
     let g = body_of("ghost", r#"{"before":"abc","style":"Tense: present. POV: second."}"#);
     assert!(g.contains("Tense: present. POV: second."));
 }
+
+#[test]
+fn ghost_length_and_details_prompts() {
+    let short = body_of("ghost", r#"{"before":"abc def","length":"short"}"#);
+    let long = body_of("ghost", r#"{"before":"abc def","length":"long","avoid":"and then the door opened"}"#);
+    assert!(short.contains("at most 12 words") && !short.contains("one more"));
+    assert!(long.contains("at most 60 words") && long.contains("clearly different direction") && long.contains("and then the door opened"));
+    let d = body_of("details", r#"{"genres":"Fantasy, Mystery","tags":"Magic, Slow Burn","warnings":"Gore","earlier":"[Ch1] She ran.","synopsis":""}"#);
+    for n in ["Allowed genres: Fantasy, Mystery", "Allowed tags: Magic, Slow Burn", "Allowed warnings: Gore", "JSON only"] { assert!(d.contains(n), "details prompt lacks {n:?}"); }
+    let cfg = Json::parse(r#"{"provider":"openai","key":"k","model":"m1"}"#).unwrap();
+    let r = hypen_core::ai::build_request(&cfg, "details", &Json::parse(r#"{"genres":"G","tags":"T","warnings":"W","earlier":"[Ch1] She ran.","synopsis":""}"#).unwrap()).unwrap();
+    let whole = r.get("body").as_str().to_string();
+    assert!(whole.contains("She ran.") && whole.contains("(none)"));
+}

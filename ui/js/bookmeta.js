@@ -3,6 +3,7 @@ import { h, ic, icon, btn, sheet, toast, field, input, textarea, select, seg } f
 import { S, touch } from './state.js';
 import { effectiveStyle, detectStyle } from './aictx.js';
 import { pickFile } from './bridge.js';
+import { fetchDetails, detailsReview } from './autofill.js';
 import { stack } from './fonts.js';
 
 export const GENRES = ['Action', 'Adventure', 'Comedy', 'Contemporary', 'Drama', 'Fantasy', 'Historical', 'Horror', 'Mystery', 'Psychological', 'Romance', 'Satire', 'Sci-fi', 'Short Story', 'Tragedy',
@@ -94,6 +95,7 @@ function chips(options, selected, onChange, { custom = true, placeholder = 'Add 
       custom && h('div', { class: 'row' }, box, btn('Add', add, 'tonal')));
   };
   draw();
+  wrap.redraw = draw;
   return wrap;
 }
 
@@ -144,13 +146,31 @@ export function bookDetailsSheet(b, onSaved) {
       field('Style notes for the AI', textarea({ rows: 3, value: draft.style.notes, placeholder: 'e.g. Sarcastic first-person narrator. Short punchy paragraphs. No adverbs.', onInput: ev => { draft.style.notes = ev.target.value; } })));
   };
   redrawStyle();
+  const gChips = chips(GENRES, draft.genres, v => draft.genres = v, { placeholder: 'Add a genre' });
+  const tChips = chips(TAGS, draft.tags, v => draft.tags = v, { placeholder: 'Add a tag' });
+  const wChips = chips(WARNINGS, draft.warnings, v => draft.warnings = v, { custom: false });
+  const fillBtn = btn('Fill with AI', async () => {
+    fillBtn.disabled = true; fillBtn.classList.add('busy');
+    try {
+      const p = await fetchDetails(b, { synopsis: syn.value });
+      detailsReview(p, draft, (patch) => {
+        if (patch.synopsis) { syn.value = patch.synopsis; count.textContent = `${syn.value.length} characters`; }
+        for (const [k, c] of [['genres', gChips], ['tags', tChips], ['warnings', wChips]]) if (patch[k]) { draft[k].splice(0, draft[k].length, ...patch[k]); c.redraw(); }
+        if (patch.style) { Object.assign(draft.style, patch.style); redrawStyle(); }
+        if (patch.title) t.value = patch.title;
+      });
+    } catch (e) { toast(e.message); }
+    finally { fillBtn.disabled = false; fillBtn.classList.remove('busy'); }
+  }, 'tonal');
+  const aiBox = h('div', { class: 'ai-fill' }, h('span', { class: 'ai-fill-ico', html: icon('ai') }), h('div', { class: 'grow' }, h('b', {}, 'Let the AI fill this in'), h('span', {}, 'It reads your chapters and proposes a synopsis, genres, tags and style. You review it first, or fill everything in by hand below.')), fillBtn);
   const body = h('div', { class: 'stack', style: { gap: '20px' } },
     coverEditor(() => draft.cover, v => draft.cover = v, () => t.value, () => a.value),
     field('Title', t), field('Author', a),
     h('div', { class: 'stack', style: { gap: '4px' } }, field('Synopsis', syn), count),
-    h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Genres'), chips(GENRES, draft.genres, v => draft.genres = v, { placeholder: 'Add a genre' })),
-    h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Tags'), chips(TAGS, draft.tags, v => draft.tags = v, { placeholder: 'Add a tag' })),
-    h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Content warnings'), chips(WARNINGS, draft.warnings, v => draft.warnings = v, { custom: false })),
+    aiBox,
+    h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Genres'), gChips),
+    h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Tags'), tChips),
+    h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Content warnings'), wChips),
     styleBox,
     h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Status'), seg(STATUS, draft.status, v => draft.status = v)),
     h('div', { class: 'stack' }, h('div', { class: 't-label muted' }, 'Kind'), seg([['original', 'Original'], ['fanfic', 'Fan fiction']], draft.type, v => draft.type = v)));

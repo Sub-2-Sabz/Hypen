@@ -4,6 +4,7 @@ import { Editor, buildMap, offsetOf } from './editor.js';
 const buildText = (n) => buildMap(n).text;
 import { h, ic, icon, iconBtn, btn, sheet, menu, toast, field, input, textarea, seg, fmt, bars, confirmSheet, debounce } from './lib.js';
 import { S, countWords, on, emit, touch, chapter, addChapter, moveChapter, deleteChapter, bookWords, logWords, snapshot, knownWords, saveSettings, writtenToday } from './state.js';
+import { suggestMode, ghostLength, delayFor, firstWord, suggestSheet, QUIET_WORDS } from './suggest.js';
 import { aiReady, ask, findings, setFindings, localContinuity, storyCheck, allFindings, onFindings } from './ai.js';
 import { createChat } from './chat.js';
 import { applyTypography, typographySheet, fontPicker } from './typography.js';
@@ -14,6 +15,7 @@ import { exportSheet } from './exporter.js';
 import { wordsSheet, wordsPanel } from './words.js';
 import { bookDetailsSheet } from './bookmeta.js';
 import { pushBack } from './back.js';
+import { sprintSheet, sprintActive } from './sprint.js';
 
 export { countWords };
 const SWATCH = ['#000000', '#5b5b5b', '#9e9e9e', '#ffffff', '#c92a2a', '#e8590c', '#f08c00', '#2f9e44', '#1971c2', '#6741d9', '#c2255c', '#0b7285'];
@@ -67,7 +69,13 @@ export function createWrite(go) {
     if (!b.versions[0] || Date.now() - b.versions[0].at > 30 * 60e3) snapshot(b, 'Auto save'); else touch();
     renderBar();
   }
-  ed.addEventListener('change', (ev) => { save(); state.options = []; state.ghost = ''; sugSeq++; checkDirty = true; liveSoon(); autoFixSoon(ev.detail); renderAssist(); });
+  ed.addEventListener('change', (ev) => {
+    save(); state.options = []; state.ghost = ''; sugSeq++; checkDirty = true; autoFixSoon(ev.detail);
+    // taking a word can trigger a second change (autocorrect), so the rest of the suggestion survives for a moment
+    if (sg.keep && (!sg.keepAt || Date.now() - sg.keepAt < 300)) { sg.keepAt ||= Date.now(); if (ed.setGhost(sg.keep)) state.ghost = sg.keep; else liveSoon(); }
+    else { sg.keep = ''; sg.keepAt = 0; liveSoon(); }
+    renderAssist();
+  });
   ed.addEventListener('scan', (e) => {
     const d = e.detail;
     state.spell = d.spell.length; state.style = d.style.length; state.stats = d.stats;
@@ -143,6 +151,8 @@ export function createWrite(go) {
       { icon: 'dict', label: 'Words', sub: 'Dictionary, thesaurus, wiki and better words', onSelect: wordsHere },
       { icon: 'brain', label: 'Brainstormer', sub: 'Ask about all your books', onSelect: () => { flush(); go('brainstorm'); } },
       { icon: 'eye', label: 'Focus mode', sub: 'Hide everything but the page', onSelect: focusMode },
+      { icon: 'clock', label: 'Writing sprint', sub: sprintActive() ? 'One is already running' : 'Race a timer and count your words', onSelect: () => !sprintActive() && sprintSheet({ count: () => bookWords(S.book), host: desk.parentNode }) },
+      { icon: 'write', label: S.settings.typewriter ? 'Typewriter scrolling: on' : 'Typewriter scrolling', sub: 'Keep the line you are writing in the middle', onSelect: () => { S.settings.typewriter = !S.settings.typewriter; saveSettings(); toast(S.settings.typewriter ? 'Typewriter scrolling on.' : 'Typewriter scrolling off.'); } },
       { icon: 'image', label: 'Book details and style', sub: 'Cover, genres, tense and point of view', onSelect: () => bookDetailsSheet(S.book, renderBar) },
       { divider: true },
       { icon: 'wand', label: 'Auto format chapter', sub: 'Quotes, dashes, spacing, capitals', onSelect: async () => { const n = await ed.autoFormat(); toast(n ? 'Chapter formatted.' : 'Nothing to fix.'); } },
@@ -293,7 +303,11 @@ export function createWrite(go) {
       left.append(h('span', { class: 't-small muted', style: { flex: 'none' } }, 'Selected:'), rw('Fix grammar', 'Fix grammar and spelling only'), rw('Tighter', 'Make it tighter and cut filler'), rw('Vivid', 'Make it more vivid with concrete sensory detail'), rw('Expand', 'Expand with a little more detail'), h('button', { class: 'chip sl', onClick: customRewrite }, 'Custom…'));
       if (sel.trim().split(/\s+/).length <= 3) left.append(h('button', { class: 'chip sl primary', onClick: wordsHere }, ic('dict'), 'Words'));
     } else if (state.ghost || state.options.length) {
-      if (state.ghost) left.append(h('button', { class: 'chip sl primary', onClick: acceptGhost }, ic('check'), 'Accept'), h('button', { class: 'chip sl', 'aria-label': 'Dismiss suggestion', onClick: () => { ed.clearGhost(); state.ghost = ''; renderAssist(); } }, ic('close')));
+      if (state.ghost) left.append(h('button', { class: 'chip sl primary chip-in', onClick: acceptGhost }, ic('check'), 'Accept'),
+        h('button', { class: 'chip sl', 'aria-label': 'Take the next word', onClick: acceptWord }, '+ Word'),
+        h('button', { class: 'chip sl', 'aria-label': 'Suggest something different', onClick: () => continueNow(state.ghost) }, ic('refresh'), 'Another'),
+        h('button', { class: 'chip sl', 'aria-label': 'Dismiss suggestion', onClick: dismissGhost }, ic('close')));
+      if (state.options.length) left.append(h('button', { class: 'chip sl', 'aria-label': 'Dismiss ideas', onClick: () => { state.options = []; renderAssist(); } }, ic('close')));
       left.append(...state.options.map(o => h('button', { class: 'chip suggest sl', onClick: () => acceptOption(o) }, o)));
     } else if (state.fixed) {
       left.append(h('span', { class: 't-small muted', style: { flex: 'none' } }, 'Fixed a sentence'), h('button', { class: 'chip sl', onClick: undoFix }, ic('undo'), 'Undo'));
@@ -302,11 +316,15 @@ export function createWrite(go) {
     } else if (!aiReady()) {
       left.append(h('button', { class: 'state sl', style: { borderRadius: '8px', padding: '6px 8px' }, onClick: () => go('settings') }, ic('ai'), 'Add an AI key for live suggestions'));
     } else {
-      const c = chapter();
-      left.append(h('span', { class: 'state' }, ic('ai'), `Assistant is watching · ${fmt(c.words)} words`));
+      const c = chapter(), mode = suggestMode();
+      left.append(h('span', { class: 'state' }, ic('ai'), mode === 'auto' ? `Watching · ${fmt(c.words)} words` : `${fmt(c.words)} words`),
+        mode !== 'off' ? h('button', { class: 'chip sl', onClick: () => continueNow() }, ic('write'), 'Continue') : null,
+        h('button', { class: 'chip sl', onClick: ideasNow }, ic('bulb'), 'Ideas'));
     }
     const worries = findings.ai.filter(f => f.level !== 'info').length + findings.local.length;
+    assistEl.classList.toggle('suggesting', !!state.ghost && !(sel && sel.trim().length > 1));
     assistEl.replaceChildren(left,
+      aiReady() ? h('button', { class: 'chip sl', 'aria-label': 'Suggestion settings', onClick: () => suggestSheet(renderAssist), style: { flex: 'none' } }, ic('tune')) : null,
       aiReady() && !mq.matches ? h('button', { class: 'chip sl', 'aria-label': 'Chat with the assistant', onClick: () => chatSheet(), style: { flex: 'none' } }, ic('chat')) : null,
       h('button', { class: 'chip sl', 'aria-label': 'Open checks', onClick: issuesSheet, style: { flex: 'none' } }, ic('warn'),
         state.spell ? h('span', { class: 'badge err' }, String(state.spell)) : null, worries ? h('span', { class: 'badge warn' }, String(worries)) : null, !state.spell && !worries ? 'Clear' : null));
@@ -337,35 +355,61 @@ export function createWrite(go) {
 
   // live suggestions + story checks (only when an AI is configured)
   let liveT = 0;
-  const liveSoon = () => { clearTimeout(liveT); liveT = setTimeout(liveRun, S.settings.ai.delay || 1500); };
-  async function liveRun() {
+  const sg = { dismiss: 0, quiet: -1, keep: '' };       // back-off state: dismissals in a row, text length to stay quiet until
+  const liveSoon = () => { clearTimeout(liveT); if (suggestMode() === 'auto') liveT = setTimeout(() => liveRun(), delayFor(S.settings.ai, sg.dismiss)); };
+  /** Ask for a continuation. `avoid` is a rejected one, so the next goes a different way. */
+  async function liveRun({ force = false, avoid = '' } = {}) {
     const a = S.settings.ai;
-    if (!aiReady() || !(a.live || a.ghost) || !ed.hasSelection() || !ed.atParagraphEnd() || document.hidden) return;
+    if (!aiReady() || (!force && suggestMode() !== 'auto') || !ed.hasSelection() || !ed.atParagraphEnd() || document.hidden) { if (force) toast('Click at the end of a paragraph first.'); return; }
     const ctxText = ed.textBeforeCaret(3000);
-    // Only suggest at a clean boundary: after a space, punctuation or closing quote, never in the middle of a word.
-    if (ctxText.trim().length < 60 || !/[\s.,;:!?…"”’)—-]$/.test(ctxText)) return;
+    if (!force) {
+      // Only suggest at a clean boundary, never mid-word, and stay quiet for a while after a dismissal.
+      if (ctxText.trim().length < 60 || !/[\s.,;:!?…"”’)—-]$/.test(ctxText)) return;
+      if (a.backoff !== false && sg.quiet >= 0 && (chapter().words || 0) - sg.quiet < QUIET_WORDS) return;
+    } else if (ctxText.trim().length < 12) { toast('Write a little more first.'); return; }
     const seq = ++sugSeq; state.thinking = true; renderAssist();
     const stale = () => seq !== sugSeq || ed.textBeforeCaret(3000) !== ctxText;
-    const jobs = [];
-    if (a.ghost) jobs.push(ask('ghost', { before: ctxText }).then(r => {
+    try {
+      const r = await ask('ghost', { before: ctxText, length: ghostLength(), avoid });
       if (stale()) return;
-      let t = String(r.text || '').replace(/^["“]+|["”]+$/g, '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, 240);
-      if (!t) return;
+      let t = String(r.text || '').replace(/^["“]+|["”]+$/g, '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, 420);
+      if (!t) { if (force) toast('Nothing came back. Try again.'); return; }
       if (/\s$/.test(ctxText)) t = t.replace(/^\s+/, ''); else if (!/^[.,;:!?…)”’—-]/.test(t)) t = ' ' + t;
       if (ed.setGhost(t)) state.ghost = t;
-    }));
-    if (a.live) jobs.push(ask('suggest', { before: ctxText }).then(r => { if (!stale()) state.options = r.options; }));
-    const res = await Promise.allSettled(jobs);
-    if (seq === sugSeq) {
-      state.thinking = false;
-      const bad = res.find(x => x.status === 'rejected');
-      if (bad && !state.hint) { state.hint = true; toast(bad.reason.message); }
-    }
-    renderAssist();
+    } catch (e) {
+      if (seq === sugSeq && (force || !state.hint)) { state.hint = true; toast(e.message); }
+    } finally { if (seq === sugSeq) { state.thinking = false; renderAssist(); } }
+  }
+  const continueNow = (avoid = '') => { clearTimeout(liveT); if (avoid) { ed.clearGhost(); state.ghost = ''; } return liveRun({ force: true, avoid }); };
+  /** Three alternative directions, only when asked for. */
+  async function ideasNow() {
+    if (!aiReady()) return go('settings');
+    if (!ed.hasSelection() || !ed.atParagraphEnd()) return toast('Click at the end of a paragraph first.');
+    const ctxText = ed.textBeforeCaret(3000);
+    if (ctxText.trim().length < 12) return toast('Write a little more first.');
+    const seq = ++sugSeq; state.thinking = true; renderAssist();
+    try { const r = await ask('suggest', { before: ctxText }); if (seq === sugSeq) state.options = r.options; }
+    catch (e) { toast(e.message); }
+    finally { if (seq === sugSeq) state.thinking = false; renderAssist(); }
+  }
+  function dismissGhost() {
+    if (!state.ghost) return;
+    sg.dismiss++; sg.quiet = chapter().words || 0; sg.keep = '';
+    ed.clearGhost(); state.ghost = ''; renderAssist();
+  }
+  /** Take just the next word and keep the rest of the suggestion showing. */
+  function acceptWord() {
+    if (!state.ghost) return;
+    const { word, rest } = firstWord(state.ghost);
+    if (!word) return;
+    sg.dismiss = 0; sg.keepAt = 0; sg.keep = rest.trim() ? rest : '';
+    ed.clearGhost(); state.ghost = '';
+    ed.insertAtCaret(word);
   }
   function acceptGhost() {
     if (!state.ghost) return;
     const t = state.ghost;
+    sg.dismiss = 0; sg.quiet = -1; sg.keep = '';
     ed.clearGhost(); state.ghost = '';
     ed.insertAtCaret(t);
     renderAssist();
@@ -575,6 +619,7 @@ export function createWrite(go) {
   // ---- keyboard & viewport ---------------------------------------------------------------------
   ed.body.addEventListener('keydown', (e) => {
     if (e.key === 'Tab' && state.ghost) { e.preventDefault(); acceptGhost(); }
+    else if (e.key === 'ArrowRight' && (e.ctrlKey || e.metaKey) && state.ghost) { e.preventDefault(); acceptWord(); }
     else if (e.key === 'Tab' && state.options.length) { e.preventDefault(); acceptOption(state.options[0]); }
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
@@ -588,10 +633,11 @@ export function createWrite(go) {
     if (!ed.hasSelection()) return;
     const r = getSelection().getRangeAt(0); const rect = r.getClientRects()[0]; if (!rect) return;
     const box = desk.getBoundingClientRect(), pad = 90;
+    if (S.settings.typewriter) { const d = rect.top - (box.top + box.height * 0.42); if (Math.abs(d) > 2) desk.scrollTo({ top: desk.scrollTop + d, behavior: Math.abs(d) > 120 ? 'auto' : 'smooth' }); return; }
     if (rect.bottom > box.bottom - pad) desk.scrollTop += rect.bottom - box.bottom + pad;
     else if (rect.top < box.top + 20) desk.scrollTop -= box.top - rect.top + 60;
   }));
-  ed.body.addEventListener('keydown', e => { if (e.key === 'Escape') { closePop(); if (state.ghost) { ed.clearGhost(); state.ghost = ''; renderAssist(); } } });
+  ed.body.addEventListener('keydown', e => { if (e.key === 'Escape') { closePop(); dismissGhost(); } });
   // moving the caret away from the end of the paragraph drops the ghost
   ed.addEventListener('caret', () => { if (ed.ghost && !(ed.hasSelection() && ed.blockAtCaret() === ed.ghost.blk && ed.atParagraphEnd())) { ed.clearGhost(); state.ghost = ''; renderAssist(); } });
   // tapping just after the end of the text takes the ghost suggestion

@@ -10,12 +10,17 @@ export const DEFAULTS = {
   ai: { preset: '', provider: 'openai', key: '', model: '', base_url: '', live: true, check: true, ghost: true, autofix: true, delay: 1500, fetched: {}, edit: 'ask' },
   persona: { name: '', about: '', tone: 'balanced', length: 'normal', initiative: 'ask', dialect: 'auto', rating: 'any', notes: '' },
   home: { hideTips: false },
+  look: { accent: 'mono', hue: 210, sat: 55, amoled: false, tint: true, radius: 'standard', uiFont: 'System', motion: 'full', haptics: false },
   dict: [], author: '', dailyGoal: 500, collabName: '', relayUrl: '',
 };
 
 export const countWords = (t) => t.split(/[\s\u2014]+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
 
-export const S = { settings: structuredClone(DEFAULTS), books: [], book: null, chapterId: null, view: 'library', brainstorm: { messages: [], focus: null } };
+/** Lifetime usage numbers that can't be rebuilt from the books themselves. */
+function freshStats() { return { v: 1, since: Date.now(), ai: { total: 0, asked: 0, auto: 0, byBook: {}, byTask: {}, byDay: {} }, hours: Array(24).fill(0), sprints: { count: 0, words: 0, minutes: 0, best: 0 }, names: {} }; }
+export const MANUAL_TASKS = new Set(['chat', 'brainstorm', 'rewrite', 'words', 'details']);
+
+export const S = { settings: structuredClone(DEFAULTS), books: [], book: null, chapterId: null, view: 'library', brainstorm: { messages: [], focus: null }, stats: freshStats() };
 export const bus = new EventTarget();
 export const emit = (n, d) => bus.dispatchEvent(new CustomEvent(n, { detail: d }));
 export const on = (n, f) => bus.addEventListener(n, e => f(e.detail));
@@ -30,6 +35,9 @@ export async function loadAll() {
   S.settings = merge(DEFAULTS, await kvGet('settings'));
   S.books = (await kvAll('book:')).sort((a, b) => b.updated - a.updated);
   S.brainstorm = { messages: [], focus: null, ...(await kvGet('brainstorm') || {}) };
+  S.stats = { ...freshStats(), ...(await kvGet('stats') || {}) };
+  S.stats.ai = { ...freshStats().ai, ...S.stats.ai }; S.stats.sprints = { ...freshStats().sprints, ...S.stats.sprints };
+  if (!Array.isArray(S.stats.hours) || S.stats.hours.length !== 24) S.stats.hours = Array(24).fill(0);
   for (const b of S.books) b.style ||= { tense: 'auto', pov: 'auto', dialect: 'auto', notes: '' };
 }
 export const saveSettings = debounce(() => { kvSet('settings', S.settings); emit('settings'); }, 200);
@@ -57,10 +65,26 @@ export function openBook(id) {
   S.book.log[today()] ||= { start: total, end: total };
   emit('book');
 }
+export const saveStats = debounce(() => kvSet('stats', S.stats), 800);
 export function logWords(b = S.book) {
   const total = bookWords(b);
   const d = (b.log[today()] ||= { start: total, end: total });
+  const delta = total - d.end;
+  // typing (not a paste or import) counts towards the time-of-day chart
+  if (delta > 0 && delta < 400) { S.stats.hours[new Date().getHours()] += delta; saveStats(); }
   d.end = total;
+}
+/** Count one AI call against a book (or the library) and a task. */
+export function trackAi(task, bookId) {
+  const a = S.stats.ai, id = bookId || '_library', day = today();
+  const manual = MANUAL_TASKS.has(task);
+  a.total++; manual ? a.asked++ : a.auto++;
+  const b = (a.byBook[id] ||= { asked: 0, auto: 0 });
+  manual ? b.asked++ : b.auto++;
+  a.byTask[task] = (a.byTask[task] || 0) + 1;
+  a.byDay[day] = (a.byDay[day] || 0) + 1;
+  const book = S.books.find(x => x.id === id); if (book) S.stats.names[id] = book.title;
+  saveStats();
 }
 export const writtenToday = (b = S.book) => { const d = b.log[today()]; return d ? Math.max(0, d.end - d.start) : 0; };
 export function streak(b = S.book) {

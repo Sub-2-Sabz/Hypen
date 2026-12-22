@@ -1,6 +1,6 @@
 // Client side of the AI assistant: calls the provider and keeps findings.
 import { core, httpPost } from './bridge.js';
-import { S, bus, emit, bibleText, outlineText } from './state.js';
+import { S, bus, emit, bibleText, outlineText, trackAi } from './state.js';
 import { bookContext, personaText } from './aictx.js';
 
 export const aiReady = () => {
@@ -16,7 +16,9 @@ export async function ask(task, payload) {
   const req = await core('ai_request', { cfg, task, payload: { ...ctx, ...payload, bible: lib ? '' : bibleText(), outline: lib ? '' : outlineText() } });
   const res = await httpPost(req.url, req.headers, req.body);
   try {
-    return await core('ai_parse', { provider: cfg.provider, task, body: res.text });
+    const out = await core('ai_parse', { provider: cfg.provider, task, body: res.text });
+    if (!payload._silent) trackAi(task, payload._book || (lib ? S.brainstorm.focus : S.book?.id));
+    return out;
   } catch (e) {
     if (res.status >= 400 && !/key|quota|model|limit|auth/i.test(e.message)) throw new Error(`The AI service answered with an error (${res.status}). ${e.message}`);
     throw e;

@@ -1,4 +1,6 @@
 // Settings: appearance, autocorrect, AI, dictionary.
+import { suggestPanel } from './suggest.js';
+import { themeSheet, themeName } from './theme.js';
 import { ask } from './ai.js';
 import { h, ic, icon, iconBtn, btn, sheet, toast, field, input, textarea, select, seg, switchRow, fmt } from './lib.js';
 import { TONES, LENGTHS, INITIATIVE, EDIT_MODES } from './aictx.js';
@@ -20,6 +22,7 @@ export function settingsView(back) {
       h('div', { class: 'scroll' }, h('div', { class: 'wide', style: { paddingBottom: '64px' } },
         h('div', { class: 'sect' }, 'Appearance'),
         h('div', { style: { padding: '0 16px' } }, seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], s.theme, v => set('theme', v))),
+        h('button', { class: 'li sl', onClick: () => themeSheet(draw) }, h('span', { class: 'theme-dot' }), h('span', { class: 'grow' }, 'Themes and style', h('div', { class: 'sub' }, `${themeName()} · corners, fonts, animations`)), ic('chev')),
         switchRow('White paper in dark mode', 'Like the logo: a bright page on black', s.paper === 'white', v => set('paper', v ? 'white' : 'match')),
         h('button', { class: 'li sl', onClick: typographySheet }, h('span', { class: 'grow' }, 'Page and text', h('div', { class: 'sub', style: { fontFamily: stack(s.font) } }, `${s.font || 'Book serif'} · ${s.fontSize}px · font, spacing, page colour`)), ic('chev')),
         h('div', { class: 'sect' }, 'Autocorrect and format'),
@@ -41,12 +44,10 @@ export function settingsView(back) {
           (preset === 'custom' || preset === 'ollama') && field('Base address', input({ value: ai.base_url, placeholder: 'https://example.com/v1', autocapitalize: 'off', onChange: e => set('ai.base_url', e.target.value.trim()) })),
           h('div', { class: 'row wrap', style: { padding: '8px 0' } },
             btn('Load my models', async () => { try { toast('Asking ' + PRESETS[preset].label + '…'); const l = await listModels(ai); if (!l.length) throw new Error('The service returned no models.'); (ai.fetched ||= {})[preset] = l; saveSettings(); draw(); toast(`${l.length} models loaded.`); } catch (e) { toast(e.message + ' Check the key and address.'); } }, 'outlined'),
-            btn('Test connection', async () => { try { toast('Testing…'); const r = await ask('chat', { messages: [{ role: 'user', content: 'Reply with the single word: ready' }], max_tokens: 20 }); toast('Connected: ' + r.text.trim().slice(0, 40)); } catch (e) { toast(e.message); } }, 'tonal'))),
-        sw('Ghost text', 'Grey continuation after your cursor. Tab or Accept to take it.', 'ai.ghost', ai.ghost),
+            btn('Test connection', async () => { try { toast('Testing…'); const r = await ask('chat', { _silent: true, messages: [{ role: 'user', content: 'Reply with the single word: ready' }], max_tokens: 20 }); toast('Connected: ' + r.text.trim().slice(0, 40)); } catch (e) { toast(e.message); } }, 'tonal'))),
+        h('div', { style: { padding: '0 16px 8px' } }, suggestPanel(() => {})),
         sw('Live story checks', 'Underline plot holes and contradictions as you write', 'ai.check', ai.check),
         sw('Auto-fix with undo', 'Polish each finished sentence. One tap undoes it.', 'ai.autofix', ai.autofix),
-        sw('Suggestion options', 'Also offer three alternative continuations', 'ai.live', ai.live),
-        h('div', { style: { padding: '0 16px' } }, field('Suggest after I pause for', select([['1000', '1 second'], ['1500', '1.5 seconds'], ['2500', '2.5 seconds'], ['4000', '4 seconds']], String(ai.delay || 1500), v => set('ai.delay', +v)))),
         h('div', { class: 'sect' }, 'AI editing'),
         h('div', { style: { padding: '0 16px' } }, h('p', { class: 't-small muted', style: { marginBottom: '10px' } }, 'Whether the chat and the Brainstormer may change your chapters, details and books. Every change is saved to Version history first.'),
           seg(EDIT_MODES, ai.edit || 'off', v => set('ai.edit', v))),

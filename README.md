@@ -24,6 +24,14 @@ The `src-tauri` shell was written without network access and has not been compil
 ## Limits
 PDF export is Latin-only. `.doc` is RTF content. No cloud sync or comments yet.
 
+## Added in 0.4
+- **Stats** (home screen, Stats card): words written per book, which books you asked the AI about, streaks, a 20-week heatmap, your best hours, per-book numbers, sprints and achievements.
+- **Calmer suggestions**: only grey ghost text appears on its own. Accept it, take it one word at a time, ask for "Another", or dismiss it. Dismissing makes the assistant wait longer and stay quiet until you have written more. Idea chips only appear when you tap Ideas. Everything is under the tune button or Settings.
+- **AI book details**: "Fill with AI" in Book details (and the book menu) reads your chapters and proposes a synopsis, genres, tags, warnings, tense and point of view. You review it first, or fill everything by hand.
+- **Themes**: ten colour palettes, a custom colour mixer, true-black dark mode, corner shape, app font, animation level and tap feedback. Home screen, Themes card.
+- **Motion**: screens slide in from the side you are heading to, springy sheets over a blurred backdrop, touch ripples, app bars that lift while scrolling, a floating button that shrinks, count-up numbers, animated nav pill, staggered AI replies and a drawn check on applied edits.
+- **Writing sprints** (editor menu) and **typewriter scrolling**.
+
 ## Added in 0.3
 - **Brainstormer** (main menu): an AI chat that sees every book, helps plan new ones and can create or edit them when you allow it (Settings > AI editing: Off / Ask me first / Allow directly). Every AI edit is saved to Version history first and can be undone.
 - **Words**: definitions, synonyms, rhymes, "means like" search and Wikipedia (online), plus an offline writer's word bank and AI suggestions that fit your sentence.

@@ -71,7 +71,7 @@ export function createChat({ go, onInsert, compact = false, scope = 'book', flus
         r = await ask('chat', { messages, before: (c.text || '').slice(-3500), earlier: storyExcerpts() });
       }
       const m = { role: 'assistant', content: r.text.trim(), st: {} };
-      msgs().push(m);
+      msgs().push(m); fresh = m; setTimeout(() => { if (fresh === m) fresh = null; }, 1200);
       if ((S.settings.ai.edit || 'off') === 'auto') {
         const idx = msgs().length - 1;
         extractBlocks(m.content).actions.forEach((a, k) => applyOne(m, idx, k, a, true));
@@ -95,7 +95,7 @@ export function createChat({ go, onInsert, compact = false, scope = 'book', flus
     const d = describe(a), st = m.st?.[k] || 'pending';
     const diff = (a.type === 'replace' && d.before) ? [h('div', { class: 'diff del' }, d.before), h('div', { class: 'diff add' }, d.after)] : (d.after ? [h('div', { class: 'diff add' }, d.before ? h('span', { class: 'muted' }, d.before + '\n') : null, d.after)] : []);
     return h('div', { class: `action ${st}` },
-      h('div', { class: 'action-h' }, h('span', { class: 'lead', html: icon(d.icon) }), h('b', {}, d.title), st !== 'pending' && h('span', { class: `state-pill ${st}` }, st === 'applied' ? 'Applied' : st === 'failed' ? 'Not applied' : 'Skipped')),
+      h('div', { class: 'action-h' }, h('span', { class: 'lead', html: icon(d.icon) }), h('b', {}, d.title), st !== 'pending' && h('span', { class: `state-pill ${st}` }, st === 'applied' ? [h('span', { class: 'draw-check', html: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>' }), ' Applied'] : st === 'failed' ? 'Not applied' : 'Skipped')),
       d.why && h('div', { class: 't-small muted' }, d.why),
       ...diff,
       m.note?.[k] && st !== 'pending' && h('div', { class: 't-small muted' }, m.note[k]),
@@ -106,11 +106,12 @@ export function createChat({ go, onInsert, compact = false, scope = 'book', flus
         st === 'applied' && !undos.has(`${idx}:${k}`) && h('span', { class: 't-small muted' }, 'Restore from Version history if needed.')));
   }
 
+  let fresh = null;   // the newest reply, so only it animates in
   function aiMessage(m, idx, isLast) {
     const { text, actions, chips } = extractBlocks(m.content);
     const mode = S.settings.ai.edit || 'off';
     const pending = actions.map((_, k) => m.st?.[k] || 'pending').filter(s => s === 'pending').length;
-    return h('div', { class: 'msg ai' },
+    return h('div', { class: 'msg ai' + (m === fresh ? ' fresh' : '') },
       h('div', { class: 'avatar', 'aria-hidden': 'true', html: '<div class="bars"><i></i><i></i><i></i></div>' }),
       h('div', { class: 'msg-body' },
         renderMd(text),

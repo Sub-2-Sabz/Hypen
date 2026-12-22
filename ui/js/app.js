@@ -11,17 +11,21 @@ import { localContinuity } from './ai.js';
 import { setSystemBars } from './bridge.js';
 import { brainstormView } from './brainstorm.js';
 import { wordsView } from './words.js';
+import { statsView } from './stats.js';
+import { applyLook, initHaptics } from './theme.js';
+import { initMotion, setDirection } from './motion.js';
 import { popBack } from './back.js';
 import { loadCustomFonts, ensureFont, isGoogle } from './fonts.js';
 
-const GLOBAL = new Set(['library', 'settings', 'brainstorm', 'words']);
+const GLOBAL = new Set(['library', 'settings', 'brainstorm', 'words', 'stats']);
 const NAV = [['write', 'Write', 'write'], ['plan', 'Plan', 'plan'], ['assistant', 'Assistant', 'ai'], ['publish', 'Publish', 'publish']];
 const app = document.getElementById('app');
 let views = {}, builtFor = undefined, prev = 'library', globals = null;
 
 export function go(view) {
-  if (view === 'settings' || view === 'brainstorm' || view === 'words') prev = GLOBAL.has(S.view) && S.view !== 'library' ? prev : S.view;
+  if (view === 'settings' || view === 'brainstorm' || view === 'words' || view === 'stats') prev = GLOBAL.has(S.view) && S.view !== 'library' ? prev : S.view;
   if (S.view === 'write' && views.write) views.write.flush();
+  setDirection(S.view, view);
   S.view = view;
   render();
 }
@@ -30,6 +34,8 @@ const openChapter = (id) => { views.write.load(id); go('write'); };
 
 function applyTheme() {
   const s = S.settings;
+  applyLook(s.look);
+  document.documentElement.dataset.typewriter = s.typewriter ? 'on' : '';
   const dark = s.theme === 'dark' || (s.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.paper = s.paper === 'white' ? 'white' : '';
@@ -41,7 +47,7 @@ function applyTheme() {
 
 function build() {
   const reload = () => { go('library'); };
-  globals ||= { library: libraryView(go), settings: settingsView(() => go(prev === 'settings' ? 'library' : prev)), brainstorm: brainstormView(() => go(backTarget())), words: wordsView(() => go(backTarget())) };
+  globals ||= { library: libraryView(go), settings: settingsView(() => go(prev === 'settings' ? 'library' : prev)), brainstorm: brainstormView(() => go(backTarget())), words: wordsView(() => go(backTarget())), stats: statsView(() => go(backTarget())) };
   views = { ...globals };
   if (S.book) {
     views.write = createWrite(go);
@@ -59,7 +65,7 @@ function render() {
   const view = views[S.view] ? S.view : 'library';
   const inBook = !!S.book && !GLOBAL.has(view);
   const navBtn = ([v, label, ico]) => h('button', { 'aria-current': S.view === v ? 'page' : null, onClick: () => go(v), disabled: !S.book && !GLOBAL.has(v) }, h('span', { class: 'pill', html: icon(ico) }), label);
-  const railItems = [['library', 'Library', 'library'], ['brainstorm', 'Brainstorm', 'brain'], ['words', 'Words', 'dict'], ...(S.book ? NAV : []), ['settings', 'Settings', 'settings']];
+  const railItems = [['library', 'Library', 'library'], ['brainstorm', 'Brainstorm', 'brain'], ['words', 'Words', 'dict'], ['stats', 'Stats', 'stats'], ...(S.book ? NAV : []), ['settings', 'Settings', 'settings']];
   const rail = h('nav', { class: 'rail', 'aria-label': 'Main' }, h('img', { class: 'logo', src: 'logo.svg', alt: 'HyPen' }), railItems.map(navBtn));
   const main = h('main', { class: 'main' }, views[view].el, inBook ? h('nav', { class: 'nav', 'aria-label': 'Sections' }, NAV.map(navBtn)) : null);
   app.replaceChildren(h('div', { class: 'shell' }, rail, main));
@@ -101,6 +107,7 @@ on('settings', applyTheme);
   await loadAll();
   loadCustomFonts().then(() => document.fonts.ready).catch(() => {});
   if (isGoogle(S.settings.font)) ensureFont(S.settings.font);
+  initHaptics(); initMotion();
   applyTheme();
   S.view = 'library';
   render();

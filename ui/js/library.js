@@ -4,6 +4,9 @@ import { S, newBook, openBook, removeBook, bookWords, touch, saveSettings, writt
 import { bookDetailsSheet, statusLabel } from './bookmeta.js';
 import { importSheet } from './import.js';
 import { exportSheet } from './exporter.js';
+import { autoFillBook } from './autofill.js';
+import { themeSheet } from './theme.js';
+import { countUp } from './stats.js';
 
 const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'; };
 
@@ -55,6 +58,7 @@ export function libraryView(go) {
   const bookMenu = (b) => menu([
     { icon: 'download', label: 'Export', sub: 'Word, PDF, EPUB and more', onSelect: () => exportSheet(b) },
     { icon: 'image', label: 'Details, cover and genres', onSelect: () => bookDetailsSheet(b, draw) },
+    { icon: 'ai', label: 'Fill details with AI', sub: 'Synopsis, genres, tags and style', onSelect: () => autoFillBook(b, draw) },
     { icon: 'upload', label: 'Add chapters from a file or Google Doc', onSelect: () => importSheet({ go, book: b, onDone: draw }) },
     { icon: 'brain', label: 'Brainstorm about this book', onSelect: () => { S.brainstorm.focus = b.id; go('brainstorm'); } },
     { divider: true },
@@ -98,8 +102,10 @@ export function libraryView(go) {
         h('div', { class: 'tools-grid' },
           tool(2, 'brain', 'Brainstormer', 'Plan books, fix plots, ask anything about your library', () => go('brainstorm')),
           tool(3, 'dict', 'Words', 'Dictionary, thesaurus, wiki and word bank', () => go('words')),
-          tool(4, 'upload', 'Import', 'From Google Docs, Word or text', () => importSheet({ go, onDone: draw })),
-          tool(5, 'download', 'Export', 'Word, PDF, EPUB and more', () => books.length ? pickBook('Export which book?', exportSheet) : toast('Create a book first.'))),
+          tool(4, 'stats', 'Stats', 'Words written, AI help, streaks and goals', () => go('stats')),
+          tool(5, 'upload', 'Import', 'From Google Docs, Word or text', () => importSheet({ go, onDone: draw })),
+          tool(6, 'download', 'Export', 'Word, PDF, EPUB and more', () => books.length ? pickBook('Export which book?', exportSheet) : toast('Create a book first.')),
+          tool(7, 'palette', 'Themes', 'Colours, corners, fonts and animations', () => themeSheet(draw))),
         books.length ? [
           h('div', { class: 'sect-h' }, 'Shelf'),
           h('div', { class: 'shelf' }, books.map((b, i) => h('div', { class: 'book', style: { '--i': i + 3 } },
@@ -112,5 +118,6 @@ export function libraryView(go) {
           h('div', { class: 'row wrap', style: { justifyContent: 'center' } }, btn('New book', () => bookSheet(null), '', 'add'), btn('Import a novel', () => importSheet({ go, onDone: draw }), 'outlined', 'upload')))),
       books.length ? h('button', { class: 'fab sl', onClick: () => bookSheet(null) }, ic('add'), 'New book') : null);
   }
-  return { el: root, show: draw };
+  const show = () => { draw(); root.querySelectorAll('.stat-pill b').forEach(b => { const raw = b.textContent, n = +raw.replace(/,/g, ''); if (Number.isFinite(n) && n > 1) countUp(b, n, 800); }); };
+  return { el: root, show };
 }
