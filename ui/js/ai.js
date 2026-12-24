@@ -1,7 +1,8 @@
 // Client side of the AI assistant: calls the provider and keeps findings.
 import { core, httpPost } from './bridge.js';
 import { S, bus, emit, bibleText, outlineText, trackAi } from './state.js';
-import { bookContext, personaText } from './aictx.js';
+import { bookContext, personaText, chapterMarked } from './aictx.js';
+import { stripMarks } from './thoughts.js';
 
 export const aiReady = () => {
   const a = S.settings.ai;
@@ -42,12 +43,13 @@ export async function storyCheck({ live = false } = {}) {
   const b = S.book;
   const i = b.chapters.findIndex(c => c.id === S.chapterId);
   const cur = b.chapters[i];
-  const text = (cur.text || '').slice(live ? -1800 : -7000);
+  const curText = chapterMarked(cur);
+  const text = curText.slice(live ? -1800 : -7000);
   if (text.trim().length < 40) return [];
-  const before = (cur.text || '').slice(0, (cur.text || '').length - text.length).slice(-3000);
-  const prev = b.chapters.slice(0, i).map(c => `[${c.title}] ${(c.text || '').slice(-1200)}`).join('\n').slice(-6000);
+  const before = curText.slice(0, curText.length - text.length).slice(-3000);
+  const prev = b.chapters.slice(0, i).map(c => `[${c.title}] ${chapterMarked(c).slice(-1200)}`).join('\n').slice(-6000);
   const r = await ask('check', { text, earlier: `${prev}\n${before}`.trim() });
-  const list = r.findings.map(f => ({ ...f, src: 'ai', chapter: i }));
+  const list = r.findings.map(f => ({ ...f, quote: stripMarks(f.quote || ''), src: 'ai', chapter: i }));
   setFindings('ai', list);
   return list;
 }

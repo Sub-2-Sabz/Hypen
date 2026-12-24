@@ -177,4 +177,4 @@ export function statsView(go) {
   }
   return { el: root, show: draw };
 }
-const TASKS = { chat: 'Side chat', brainstorm: 'Brainstormer', rewrite: 'Rewrite', words: 'Word help', details: 'Book details', ghost: 'Ghost text', suggest: 'Idea chips', check: 'Story checks', fix: 'Auto-fix' };
+const TASKS = { chat: 'Side chat', brainstorm: 'Brainstormer', rewrite: 'Rewrite', words: 'Word help', details: 'Book details', visualize: 'Character sheets', likeness: 'Lookalikes', charchat: 'Character chat', cast: 'Finding characters', ghost: 'Ghost text', suggest: 'Idea chips', check: 'Story checks', fix: 'Auto-fix' };

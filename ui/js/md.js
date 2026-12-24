@@ -4,14 +4,15 @@ import { h } from './lib.js';
 
 /** Pull ```hypen-actions and ```hypen-chips blocks out of a reply. Tolerates a block cut off by the token limit. */
 export function extractBlocks(raw) {
-  let text = String(raw || ''), actions = [], chips = [];
+  let text = String(raw || ''), actions = [], chips = [], sheet = null;
   const take = (name, parse) => {
     const re = new RegExp('```\\s*' + name + '[^\\n]*\\n([\\s\\S]*?)(?:```|$)', 'g');
     text = text.replace(re, (_, body) => { try { parse(JSON.parse(body.trim())); } catch { /* cut-off or invalid JSON: drop the block */ } return ''; });
   };
   take('hypen-actions', v => { actions = (Array.isArray(v) ? v : [v]).filter(a => a && typeof a.type === 'string').slice(0, 12); });
   take('hypen-chips', v => { chips = (Array.isArray(v) ? v : []).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 90)).slice(0, 4); });
-  return { text: text.trim(), actions, chips };
+  take('hypen-sheet', v => { if (v && typeof v === 'object' && !Array.isArray(v)) sheet = v; });
+  return { text: text.trim(), actions, chips, sheet };
 }
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*)|(__[^_\n]+?__)|(~~[^~\n]+?~~)|(\*[^*\s][^*\n]*?\*)|((?<![\w])_[^_\s][^_\n]*?_(?![\w]))|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))/;

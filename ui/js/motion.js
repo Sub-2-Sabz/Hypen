@@ -3,7 +3,7 @@
 const off = () => document.documentElement.dataset.motion === 'off';
 
 /** Screens slide in from the side you are heading to. Lower rank means closer to the library. */
-const RANK = { library: 0, brainstorm: 1, words: 1, stats: 1, settings: 1, write: 2, plan: 3, assistant: 4, publish: 5 };
+const RANK = { library: 0, brainstorm: 1, words: 1, stats: 1, settings: 1, write: 2, plan: 3, cast: 4, assistant: 5, publish: 6 };
 export function direction(from, to) {
   const globals = ['brainstorm', 'words', 'stats', 'settings'];
   if (globals.includes(from) && !globals.includes(to)) return 'back';   // leaving a tool returns to where you were

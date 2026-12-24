@@ -5,7 +5,7 @@ import { uid, today, debounce } from './lib.js';
 export const DEFAULTS = {
   theme: 'system', paper: 'match', fontSize: 19, lineHeight: 1.75, pageWidth: 760, indent: false,
   font: 'Book serif', paraGap: 0.7, letterSpacing: 0, tone: 'auto', justify: false, hyphens: false,
-  autocorrect: { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, aggressive: false },
+  autocorrect: { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, grammar: true, aggressive: false },
   spell: true, style: true,
   ai: { preset: '', provider: 'openai', key: '', model: '', base_url: '', live: true, check: true, ghost: true, autofix: true, delay: 1500, fetched: {}, edit: 'ask' },
   persona: { name: '', about: '', tone: 'balanced', length: 'normal', initiative: 'ask', dialect: 'auto', rating: 'any', notes: '' },
@@ -18,7 +18,7 @@ export const countWords = (t) => t.split(/[\s\u2014]+/).filter(w => /[\p{L}\p{N}
 
 /** Lifetime usage numbers that can't be rebuilt from the books themselves. */
 function freshStats() { return { v: 1, since: Date.now(), ai: { total: 0, asked: 0, auto: 0, byBook: {}, byTask: {}, byDay: {} }, hours: Array(24).fill(0), sprints: { count: 0, words: 0, minutes: 0, best: 0 }, names: {} }; }
-export const MANUAL_TASKS = new Set(['chat', 'brainstorm', 'rewrite', 'words', 'details']);
+export const MANUAL_TASKS = new Set(['chat', 'brainstorm', 'rewrite', 'words', 'details', 'visualize', 'likeness', 'charchat', 'cast']);
 
 export const S = { settings: structuredClone(DEFAULTS), books: [], book: null, chapterId: null, view: 'library', brainstorm: { messages: [], focus: null }, stats: freshStats() };
 export const bus = new EventTarget();

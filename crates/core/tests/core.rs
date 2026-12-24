@@ -319,3 +319,151 @@ fn ghost_length_and_details_prompts() {
     let whole = r.get("body").as_str().to_string();
     assert!(whole.contains("She ran.") && whole.contains("(none)"));
 }
+
+fn whole(task: &str, payload: &str) -> String { req("openai", task, payload).to_string() }
+
+fn req(provider: &str, task: &str, payload: &str) -> Json {
+    let cfg = Json::parse(&format!(r#"{{"provider":"{provider}","key":"k","model":"m1"}}"#)).unwrap();
+    let r = hypen_core::ai::build_request(&cfg, task, &Json::parse(payload).unwrap()).unwrap();
+    Json::parse(r.get("body").as_str()).unwrap()
+}
+
+#[test]
+fn character_prompts_and_vision() {
+    let v = whole("visualize", r#"{"name":"Mira","ref_name":"Some Hero","ref_blurb":"A calm girl","wishes":"quiet but fierce","sheet":""}"#);
+    for n in ["Some Hero", "quiet but fierce", "JSON only", "personality", "scores", "never quote its source"] { assert!(v.contains(n), "visualize lacks {n:?}"); }
+    let l = whole("likeness", r#"{"description":"silver hair, tired eyes"}"#);
+    assert!(l.contains("silver hair") && l.contains("kind") && !l.contains("never say or guess who they are"));
+    let c = whole("cast", r#"{"known":"Ana","earlier":"[Ch1] Tomas smiled."}"#);
+    assert!(c.contains("Already listed: Ana") && c.contains("Tomas smiled"));
+    let cc = whole("charchat", r#"{"name":"Mira","sheet":"{\"look\":{\"hair\":\"red\"}}","refs":"Some Hero (Some Show)","messages":[{"role":"user","content":"make her taller"}]}"#);
+    assert!(cc.contains("hypen-sheet") && cc.contains("look.hair") && cc.contains("Some Hero (Some Show)"));
+    // vision: image is attached to the last user message for each provider, and rules mention real people
+    let img = r#""images":["data:image/png;base64,AAAA","not-a-data-url","data:text/plain;base64,BBBB"]"#;
+    let p = format!(r#"{{"description":"x",{img}}}"#);
+    let o = req("openai", "likeness", &p);
+    let last = o.get("messages").as_arr().last().unwrap().get("content").as_arr().to_vec();
+    assert_eq!(last.len(), 2, "only the one valid image is attached");
+    assert_eq!(last[1].get("image_url").get("url").as_str(), "data:image/png;base64,AAAA");
+    assert!(o.get("messages").as_arr()[0].get("content").as_str().contains("never say or guess who they are"));
+    let a = req("anthropic", "likeness", &p);
+    let ac = a.get("messages").as_arr().last().unwrap().get("content").as_arr().to_vec();
+    assert_eq!(ac[0].get("source").get("media_type").as_str(), "image/png");
+    assert_eq!(ac[0].get("source").get("data").as_str(), "AAAA");
+    let g = req("gemini", "likeness", &p);
+    let gp = g.get("contents").as_arr().last().unwrap().get("parts").as_arr().to_vec();
+    assert_eq!(gp[1].get("inline_data").get("mime_type").as_str(), "image/png");
+    // no images: plain string content, unchanged shape
+    let n = req("openai", "likeness", r#"{"description":"x"}"#);
+    assert!(n.get("messages").as_arr().last().unwrap().get("content").as_str().contains("Description: x"));
+}
+
+#[test]
+fn autocorrect_v2_live() {
+    let o = format::Opts::default();
+    // Apply one live edit the way the editor does, to a string typed up to the caret.
+    let typed = |s: &str| -> String {
+        let e = format::live_fix(s, &o, &none());
+        match e {
+            None => s.to_string(),
+            Some(e) => {
+                let u: Vec<u16> = s.encode_utf16().collect();
+                let mut out = String::from_utf16(&u[..e.from]).unwrap();
+                out.push_str(&e.text);
+                out.push_str(&String::from_utf16(&u[e.to..]).unwrap());
+                out
+            }
+        }
+    };
+    assert_eq!(typed("She said the the "), "She said the ", "doubled little word");
+    assert_eq!(typed("It was a apple "), "It was an apple ");
+    assert_eq!(typed("It was an dog "), "It was a dog ");
+    assert_eq!(typed("It took an hour "), "It took an hour ");
+    assert_eq!(typed("He saw a unicorn "), "He saw a unicorn ");
+    assert_eq!(typed("He felt an unimportant "), "He felt an unimportant ");
+    assert_eq!(typed("A elf "), "An elf ");
+    assert_eq!(typed("It was a FBI "), "It was a FBI ", "acronyms are left alone");
+    assert_eq!(typed("It was a mess. THe "), "It was a mess. The ");
+    assert_eq!(typed("so tHE "), "so The ".replace("The", "the").replace("so the", "so The"), "flipped caps");
+    assert_eq!(typed("We met on monday "), "We met on Monday ");
+    assert_eq!(typed("Born in december "), "Born in December ");
+    assert_eq!(typed("They said youll "), "They said you’ll ", "missing apostrophe, curly");
+    assert_eq!(typed("It was her's "), "It was her’s ", "unknown shapes are only curled, not rewritten");
+    assert_eq!(typed("He had had enough "), "He had had enough ", "valid repeats are kept");
+    assert_eq!(typed("It was that that "), "It was that that ");
+    assert_eq!(typed("She stoped "), "She stopped ");
+    assert_eq!(typed("a IDs "), "a IDs ");
+    // user dictionary beats the typo table
+    let mut extra = HashSet::new();
+    extra.insert("hes".to_string());
+    assert!(format::live_fix("the hes ", &o, &extra).is_none());
+}
+
+#[test]
+fn autocorrect_v2_format_text() {
+    let o = format::Opts::default();
+    let f = |s: &str| format::format_text(s, &o, &none());
+    assert_eq!(f("It was a apple and a orange, the the end."), "It was an apple and an orange, the end.");
+    assert_eq!(f("THe dog barked. She wondered if it was an hour or a hour."), "The dog barked. She wondered if it was an hour or an hour.");
+    assert_eq!(f("See you on friday in june."), "See you on Friday in June.");
+    let off = format::Opts { grammar: false, ..format::Opts::default() };
+    assert_eq!(format::format_text("a apple the the", &off, &none()), "A apple the the");
+}
+
+#[test]
+fn typo_table_is_safe() {
+    assert!(spell::typo_count() >= 450, "got {}", spell::typo_count());
+    // Intentional overrides of real words (cant, wont...), everything else must not be a common word.
+    const OK: [&str; 8] = ["nad", "cant", "wont", "wether", "calender", "sargent", "hwy", "shes"];
+    for line in include_str!("../data/typos.txt").lines() {
+        let (k, v) = line.split_once(' ').expect("pair");
+        assert_eq!(k, k.to_lowercase(), "{k}");
+        assert_ne!(k, v.to_lowercase(), "{k} maps to itself");
+        if !OK.contains(&k) {
+            assert!(spell::rank(k) < 2, "{k} is a common word, so it must not be auto-corrected");
+        }
+        for part in v.split(' ') {
+            if part.contains('\'') {
+                continue;
+            }
+            let p = part.to_string();
+            assert!(spell::rank(&p) >= 1 || part.chars().next().is_some_and(char::is_uppercase), "{k} -> {v}: `{part}` is not in the dictionary");
+        }
+    }
+}
+
+#[test]
+fn italic_first_person_thoughts_do_not_flip_the_point_of_view() {
+    use hypen_core::style;
+    let body = "Mara walked down the stairs and her hand shook on the rail. She knew the door would be locked. She looked at the lamp, and she turned away. \
+        He had said nothing, and she wanted him to speak. They stood there while the rain fell. ";
+    let thoughts = "*I can't do this. I want to leave, my heart is pounding, and I am not ready.* *I need to run, my legs won't move.* ";
+    let plain = body.repeat(3);
+    let mixed = format!("{body}{thoughts}{body}{thoughts}{body}{thoughts}");
+    let p = style::profile(&[&plain]);
+    let m = style::profile(&[&mixed]);
+    assert_eq!(p.get("pov").as_str(), "third");
+    assert_eq!(m.get("pov").as_str(), "third", "thoughts must not turn a third-person book into first person");
+    assert_eq!(m.get("tense").as_str(), "past", "present-tense thoughts must not make the tense mixed");
+    assert!(m.get("thoughts").as_f64() >= 3.0);
+    // Scene breaks and stray asterisks are not italics.
+    let (t, spans) = style::strip_thoughts("one\n* * *\ntwo ***\nthree* four *five");
+    assert!(spans.is_empty(), "{spans:?}");
+    assert!(t.contains("* * *"));
+    let (_, spans) = style::strip_thoughts("He froze. *Not again.* She sighed, *I hate this*.");
+    assert_eq!(spans, vec!["Not again.".to_string(), "I hate this".to_string()]);
+}
+
+#[test]
+fn italic_rules_reach_the_model() {
+    let cfg = r#"{"provider":"openai","key":"k","model":"m","base_url":"http://x/v1"}"#;
+    let call = |task: &str, payload: &str| {
+        api::call("ai_request", &format!(r#"{{"cfg":{cfg},"task":"{task}","payload":{payload}}}"#))
+    };
+    let r = call("ghost", r#"{"before":"She froze. *Not again.*","style":"Tense: past tense.\nPoint of view: third person."}"#);
+    assert!(r.contains("DIRECT THOUGHT"), "ghost prompt lacks the italic rules");
+    let r = call("fix", r#"{"text":"*i cant do this*","thought":true,"style":"Point of view: third person."}"#);
+    assert!(r.contains("italic direct thought"), "fix prompt lacks the thought note");
+    let r = call("fix", r#"{"text":"She walk home.","style":"Point of view: third person."}"#);
+    assert!(!r.contains("italic direct thought of a character"));
+}

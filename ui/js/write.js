@@ -4,6 +4,7 @@ import { Editor, buildMap, offsetOf } from './editor.js';
 const buildText = (n) => buildMap(n).text;
 import { h, ic, icon, iconBtn, btn, sheet, menu, toast, field, input, textarea, seg, fmt, bars, confirmSheet, debounce } from './lib.js';
 import { S, countWords, on, emit, touch, chapter, addChapter, moveChapter, deleteChapter, bookWords, logWords, snapshot, knownWords, saveSettings, writtenToday } from './state.js';
+import { stripMarks, hasMarks, marksToHtml } from './thoughts.js';
 import { suggestMode, ghostLength, delayFor, firstWord, suggestSheet, QUIET_WORDS } from './suggest.js';
 import { aiReady, ask, findings, setFindings, localContinuity, storyCheck, allFindings, onFindings } from './ai.js';
 import { createChat } from './chat.js';
@@ -331,7 +332,7 @@ export function createWrite(go) {
   }
   function acceptOption(o) {
     const before = ed.textBeforeCaret(2);
-    ed.insertAtCaret((before && !/\s$/.test(before) ? ' ' : '') + o);
+    ed.insertMarked((before && !/\s$/.test(before) ? ' ' : '') + o);
     state.options = []; renderAssist();
   }
   async function rewrite(instruction) {
@@ -340,11 +341,12 @@ export function createWrite(go) {
     const range = getSelection().getRangeAt(0).cloneRange();
     state.thinking = true; state.sel = ''; renderAssist();
     try {
-      const r = await ask('rewrite', { instruction, selection, before: ed.textBeforeCaret(900) });
+      const full = ed.text(), at = full.indexOf(selection), thought = at >= 0 && ed.isThought(at, at + selection.length);
+      const r = await ask('rewrite', { instruction, selection: at >= 0 ? ed.marked(at, at + selection.length) : selection, thought, before: ed.markedBeforeCaret(900) });
       state.thinking = false; renderAssist();
       const out = r.text.trim();
-      sheet({ title: 'Suggested rewrite', body: h('div', { class: 'stack' }, h('div', { class: 'card outlined t-small muted' }, selection), h('div', { class: 'card', style: { fontFamily: 'var(--serif)', fontSize: '17px', lineHeight: 1.6 } }, out)),
-        actions: (close) => [btn('Keep mine', close, 'text'), btn('Replace', () => { close(); ed.focus(); const g = getSelection(); g.removeAllRanges(); g.addRange(range); document.execCommand('insertText', false, out); })] });
+      sheet({ title: 'Suggested rewrite', body: h('div', { class: 'stack' }, h('div', { class: 'card outlined t-small muted' }, selection), h('div', { class: 'card', style: { fontFamily: 'var(--serif)', fontSize: '17px', lineHeight: 1.6 } }, stripMarks(out))),
+        actions: (close) => [btn('Keep mine', close, 'text'), btn('Replace', () => { close(); ed.focus(); const g = getSelection(); g.removeAllRanges(); g.addRange(range); (hasMarks(out) ? document.execCommand('insertHTML', false, marksToHtml(out)) : document.execCommand('insertText', false, out)); })] });
     } catch (e) { state.thinking = false; renderAssist(); toast(e.message); }
   }
   function customRewrite() {
@@ -370,7 +372,7 @@ export function createWrite(go) {
     const seq = ++sugSeq; state.thinking = true; renderAssist();
     const stale = () => seq !== sugSeq || ed.textBeforeCaret(3000) !== ctxText;
     try {
-      const r = await ask('ghost', { before: ctxText, length: ghostLength(), avoid });
+      const r = await ask('ghost', { before: ed.markedBeforeCaret(3000), length: ghostLength(), avoid });
       if (stale()) return;
       let t = String(r.text || '').replace(/^["“]+|["”]+$/g, '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, 420);
       if (!t) { if (force) toast('Nothing came back. Try again.'); return; }
@@ -388,7 +390,7 @@ export function createWrite(go) {
     const ctxText = ed.textBeforeCaret(3000);
     if (ctxText.trim().length < 12) return toast('Write a little more first.');
     const seq = ++sugSeq; state.thinking = true; renderAssist();
-    try { const r = await ask('suggest', { before: ctxText }); if (seq === sugSeq) state.options = r.options; }
+    try { const r = await ask('suggest', { before: ed.markedBeforeCaret(3000) }); if (seq === sugSeq) state.options = r.options; }
     catch (e) { toast(e.message); }
     finally { if (seq === sugSeq) state.thinking = false; renderAssist(); }
   }
@@ -400,7 +402,7 @@ export function createWrite(go) {
   /** Take just the next word and keep the rest of the suggestion showing. */
   function acceptWord() {
     if (!state.ghost) return;
-    const { word, rest } = firstWord(state.ghost);
+    const { word, rest } = firstWord(stripMarks(state.ghost));
     if (!word) return;
     sg.dismiss = 0; sg.keepAt = 0; sg.keep = rest.trim() ? rest : '';
     ed.clearGhost(); state.ghost = '';
@@ -411,7 +413,7 @@ export function createWrite(go) {
     const t = state.ghost;
     sg.dismiss = 0; sg.quiet = -1; sg.keep = '';
     ed.clearGhost(); state.ghost = '';
-    ed.insertAtCaret(t);
+    ed.insertMarked(t);
     renderAssist();
   }
 
@@ -427,7 +429,7 @@ export function createWrite(go) {
     if (!sen || ed.hasInlineFormat(sen.blk, sen.s, sen.e)) return;
     const { blk, s, e, text } = sen;
     let out;
-    try { out = String((await ask('fix', { text, before: ed.textBeforeCaret(600) })).text || '').trim().replace(/^["“](.*)["”]$/s, (m, g) => (/^["“]/.test(text) ? m : g)); } catch { return; }
+    try { out = String((await ask('fix', { text, before: ed.markedBeforeCaret(600) })).text || '').trim().replace(/^["“](.*)["”]$/s, (m, g) => (/^["“]/.test(text) ? m : g)); } catch { return; }
     // Accept only a light edit that is still safe to apply where the sentence now sits.
     if (!out || out === text || out.length < text.length * 0.7 || out.length > text.length * 1.35 || /\n/.test(out)) return;
     if (!blk.isConnected || ed.hasInlineFormat(blk, s, e)) return;

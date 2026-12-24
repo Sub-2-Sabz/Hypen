@@ -39,3 +39,9 @@ PDF export is Latin-only. `.doc` is RTF content. No cloud sync or comments yet.
 - **You and your AI**: name, tone, reply length and standing instructions.
 - **Export** is in the library menu, the editor's More menu and the Publish tab.
 - Android: back button steps back through sheets and screens (press twice on the library to exit), the keyboard lifts sheets, and the system bars match the theme.
+
+## Added in 0.5
+- **Characters:** a Cast tab in every book. Find characters the app spots in your chapters (offline) or ask the AI to scan, create your own, and open a character page with Looks, Mind, Story, Board and Chat. "Find lookalikes" suggests characters a description reminds you of, searches AniList, Jikan (MyAnimeList) and Wikipedia for photos, and "Visualize" builds a full sheet with lines you can paste straight into a chapter. Photos you attach are read by vision models; the AI names only fictional characters, never real people.
+- **Autocorrect:** about 480 built-in typo fixes (in `crates/core/data/typos.txt`), plus a/an agreement, doubled words ("the the"), stuck caps ("THe"), and capitalised days and months. Your own dictionary always wins. Turn the grammar rules off in Settings.
+- **Italic thoughts:** the AI now sees italics as *asterisks*. In a third-person book, first-person italics are treated as a character's direct thoughts: never flagged as point-of-view or tense errors, excluded from tense/POV detection, and written back as real italics.
+- Remote photos need the `img-src https:` rule that is now in `src-tauri/tauri.conf.json`.

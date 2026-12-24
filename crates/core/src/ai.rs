@@ -43,12 +43,21 @@ fn context(p: &Json) -> String {
     if !style.is_empty() { ctx.push_str(&format!("\n\nWriting style (follow exactly):\n{style}")); }
     let persona = s(p, "persona");
     if !persona.is_empty() { ctx.push_str(&format!("\n\nAbout the writer and how they want you to work:\n{persona}")); }
+    if !style.is_empty() { ctx.push_str(THOUGHT_RULES); }
     let bible = s(p, "bible");
     if !bible.is_empty() { ctx.push_str(&format!("\n\nStory bible:\n{bible}")); }
     let outline = s(p, "outline");
     if !outline.is_empty() { ctx.push_str(&format!("\n\nPlanned outline:\n{outline}")); }
     ctx
 }
+
+/// Italic text reaches the model as *asterisks*. In a third-person book, first-person italics are a character's thoughts.
+pub const THOUGHT_RULES: &str = "\n\nItalics: in the manuscript you receive, italic text is shown between *asterisks*. In a story told in third person, an italic passage written in the first person (for example *I can't do this.*) is a character's DIRECT THOUGHT. That is deliberate style, not an error. \
+Never report it as a point-of-view or tense problem, never rewrite it into third person or past tense, never remove its asterisks, and never treat it as something the character said aloud. Direct thoughts are normally first person and present tense, while the narration around them keeps the book's own tense and person. \
+When you write a thought yourself, put it between *asterisks* the same way. Use asterisks for nothing else and never use other markdown.";
+
+/// Added when the exact text being edited is itself an italic thought.
+const THOUGHT_NOTE: &str = "\n\nThe text you are given is an italic direct thought of a character. Keep it a first-person thought in present tense, do not convert it to narration, and keep any asterisks.";
 
 /// Keep only the text near the caret so live calls stay fast and cheap.
 pub fn window(text: &str, max_chars: usize) -> String {
@@ -57,6 +66,40 @@ pub fn window(text: &str, max_chars: usize) -> String {
         return text.to_string();
     }
     text.chars().skip(n - max_chars).collect()
+}
+
+/// Rules for any request that carries photos. Fictional characters may be named, real people never.
+const IMAGE_RULES: &str = "\n\nThe writer attached reference images. If an image shows a drawn, animated, game or otherwise fictional character you recognise, you may name them. \
+If an image shows a real person, never say or guess who they are and never compare them to a named real person; describe only what is visible: face shape, hair, eyes, build, clothing, expression and style. \
+Treat the images as inspiration for an original character.";
+
+/// The shape of a character sheet, shared by the visualizer and the character chat.
+const SHEET_SHAPE: &str = "{\"name\":\"\",\"role\":\"\",\"age\":\"\",\"tagline\":\"one line that captures them\",\
+\"look\":{\"face\":\"\",\"hair\":\"\",\"eyes\":\"\",\"build\":\"\",\"height\":\"\",\"skin\":\"\",\"style\":\"clothes and accessories\",\"marks\":\"scars, freckles, anything distinctive\"},\
+\"personality\":{\"traits\":[\"5 to 7 single words or short phrases\"],\"scores\":{\"warmth\":0,\"courage\":0,\"humour\":0,\"discipline\":0,\"curiosity\":0},\"values\":\"\",\"flaws\":\"\",\"fears\":\"\",\"habits\":\"\",\"voice\":\"how they speak\",\"quirks\":\"\"},\
+\"story\":{\"backstory\":\"\",\"goals\":\"\",\"secrets\":\"\",\"arc\":\"\"},\"relations\":[{\"name\":\"\",\"bond\":\"\"}],\
+\"lines\":[\"3 to 5 ready-to-use sentences that introduce them on the page, in the book's tense, point of view and spelling\"],\"dialogue\":[\"3 sample lines in their own voice\"]}";
+
+/// Image attachments in `payload.images` as (mime, base64) pairs. Only data URLs are accepted.
+fn images(p: &Json) -> Vec<(String, String)> {
+    p.get("images")
+        .as_arr()
+        .iter()
+        .filter_map(|v| {
+            let rest = v.as_str().strip_prefix("data:")?;
+            let (meta, data) = rest.split_once(',')?;
+            let mime = meta.strip_suffix(";base64")?;
+            if !mime.starts_with("image/") || data.is_empty() || data.len() > 6_000_000 {
+                return None;
+            }
+            Some((mime.to_string(), data.to_string()))
+        })
+        .take(4)
+        .collect()
+}
+
+fn thought_note(p: &Json) -> &'static str {
+    if matches!(p.get("thought"), Json::Bool(true)) { THOUGHT_NOTE } else { "" }
 }
 
 fn prompt(task: &str, p: &Json) -> (String, Vec<(String, String)>, u32) {
@@ -87,13 +130,41 @@ Use only what the excerpts show; never invent characters or plot. If the writer 
             vec![("user".into(), format!("Existing synopsis: {}\n\nExcerpts from the book:\n{}", if s(p, "synopsis").is_empty() { "(none)".to_string() } else { s(p, "synopsis") }, window(p.get("earlier").as_str(), 9000)))],
             600,
         ),
+        "cast" => (
+            format!("{VOICE} You are listing the characters of a novel from excerpts and notes. Reply with JSON only: an array of up to 12 objects \
+{{\"name\":\"\",\"role\":\"protagonist, antagonist, supporting or minor\",\"summary\":\"one sentence taken from the text\",\"look\":\"physical details the text states, or an empty string\"}}. \
+Include only people who appear or are named in the text. Skip anyone under 'Already listed'. Never invent anything the text does not say.{ctx}"),
+            vec![("user".into(), format!("Already listed: {}\n\nExcerpts:\n{}", if s(p, "known").is_empty() { "(nobody)".to_string() } else { s(p, "known") }, window(p.get("earlier").as_str(), 9000)))],
+            900,
+        ),
+        "likeness" => {
+            let imgs = if images(p).is_empty() { "" } else { IMAGE_RULES };
+            (
+                format!("{VOICE} A novelist is picturing a character. Suggest up to 6 well known characters (anime, manga, games, novels, films, shows) the description brings to mind. \
+Suggest real public figures only when the writer named or asked for real people. Reply with JSON only: an array of {{\"name\":\"\",\"from\":\"series or film title, or the profession for a real person\",\"kind\":\"fictional or real\",\"why\":\"under 14 words on the resemblance\"}}. \
+Best match first. Use each character's most common English name.{imgs}{ctx}"),
+                vec![("user".into(), format!("Description: {}\nWhat the writer wants: {}", s(p, "description"), if s(p, "wishes").is_empty() { "a good match".to_string() } else { s(p, "wishes") }))],
+                500,
+            )
+        }
+        "visualize" => {
+            let imgs = if images(p).is_empty() { "" } else { IMAGE_RULES };
+            (
+                format!("{VOICE} Build a character sheet the writer can use to picture and write one character. Reply with JSON only, in exactly this shape (fill every field, use empty strings for what you cannot know): {SHEET_SHAPE}\n\
+Rules: use the reference only to understand the look and temperament the writer wants; write everything in your own words and never quote its source. Keep the writer's wishes and anything already on the sheet unless they ask to change it. \
+Score each trait 0 to 100. Do not invent plot events that contradict the book facts. Mention in 'marks' one or two signature details the writer could change to keep the character their own.{imgs}{ctx}"),
+                vec![("user".into(), format!("Character name: {}\nReference: {}\nAbout the reference: {}\nWhat the writer wants: {}\nMentions in the manuscript (these are facts, keep them): {}\nCurrent sheet (may be empty): {}",
+                    s(p, "name"), s(p, "ref_name"), window(p.get("ref_blurb").as_str(), 1200), if s(p, "wishes").is_empty() { "use your judgment".to_string() } else { s(p, "wishes") }, if s(p, "seen").is_empty() { "(none yet)".to_string() } else { window(p.get("seen").as_str(), 1800) }, window(p.get("sheet").as_str(), 2500)))],
+                1500,
+            )
+        }
         "fix" => (
-            format!("{VOICE} Correct spelling, grammar and punctuation without changing style or meaning. If nothing needs fixing, reply with the text unchanged. Reply with only the text.{ctx}"),
-            vec![("user".into(), s(p, "text"))],
+            format!("{VOICE} Correct spelling, grammar and punctuation without changing style or meaning. If nothing needs fixing, reply with the text unchanged. Reply with only the text.{ctx}{}", thought_note(p)),
+            vec![("user".into(), if s(p, "before").is_empty() { s(p, "text") } else { format!("Context before (do not repeat it):\n{}\n\nText to correct:\n{}", window(&s(p, "before"), 600), s(p, "text")) })],
             1200,
         ),
         "rewrite" => (
-            format!("{VOICE} Rewrite the selected text following the instruction. Keep names and facts. Reply with only the rewritten text.{ctx}"),
+            format!("{VOICE} Rewrite the selected text following the instruction. Keep names and facts. Reply with only the rewritten text.{ctx}{}", thought_note(p)),
             vec![("user".into(), format!("Instruction: {}\n\nContext before:\n{}\n\nSelected text:\n{}", s(p, "instruction"), window(&before, 800), p.get("selection").as_str()))],
             1200,
         ),
@@ -128,6 +199,16 @@ When asked about a book, use only what the library overview shows; if you need m
                 );
                 return (sys, msgs, 1400);
             }
+            if task == "charchat" {
+                let imgs = if images(p).is_empty() { "" } else { IMAGE_RULES };
+                let sys = format!(
+                    "{VOICE} You are helping the writer design one character: {}. Talk like a story editor with a good eye. Describe looks and personality in concrete, writable detail and offer sentences they can paste into the manuscript, in a '> ' quote, in the book's tense and point of view. \
+Below is the character's current sheet and the reference photos they chose. When the writer asks to change or add to the sheet, end your reply with ONE fenced block ```hypen-sheet holding a JSON object of only the changed fields, keyed by path, for example {{\"look.hair\":\"...\",\"personality.traits\":[\"...\"],\"relations\":[{{\"name\":\"\",\"bond\":\"\"}}]}}. \
+Allowed paths: role, age, tagline, look.face, look.hair, look.eyes, look.build, look.height, look.skin, look.style, look.marks, personality.traits, personality.values, personality.flaws, personality.fears, personality.habits, personality.voice, personality.quirks, story.backstory, story.goals, story.secrets, story.arc, relations, lines, dialogue. \
+Never claim to have changed the sheet unless you include the block.{imgs}{ctx}\n\nCharacter sheet:\n{}\n\nReference photos chosen: {}{}{}",
+                    s(p, "name"), window(p.get("sheet").as_str(), 3500), s(p, "refs"), FORMAT_RULES, "");
+                return (sys, msgs, 1400);
+            }
             let cur = s(p, "before");
             let earlier = window(p.get("earlier").as_str(), 6000);
             let ctx = if earlier.is_empty() { ctx } else { format!("{ctx}\n\nThe book so far (excerpts per chapter):\n{earlier}") };
@@ -151,6 +232,8 @@ pub fn build_request(cfg: &Json, task: &str, payload: &Json) -> Result<Json, Str
         return Err("Add your API key in Settings first.".into());
     }
     let (system, msgs, default_max) = prompt(task, payload);
+    let imgs = images(payload);
+    let last_user = msgs.iter().rposition(|m| m.0 == "user");
     let max = match payload.get("max_tokens").as_f64() as u32 {
         0 => default_max,
         n => n,
@@ -163,7 +246,26 @@ pub fn build_request(cfg: &Json, task: &str, payload: &Json) -> Result<Json, Str
                 ("model", Json::Str(model)),
                 ("max_tokens", Json::Num(max as f64)),
                 ("system", Json::Str(system)),
-                ("messages", Json::Arr(msgs.iter().map(|(r, c)| Json::obj([("role", Json::str(r.clone())), ("content", Json::str(c.clone()))])).collect())),
+                (
+                    "messages",
+                    Json::Arr(
+                        msgs.iter()
+                            .enumerate()
+                            .map(|(i, (r, c))| {
+                                if Some(i) == last_user && !imgs.is_empty() {
+                                    let mut parts: Vec<Json> = imgs
+                                        .iter()
+                                        .map(|(m, d)| Json::obj([("type", Json::str("image")), ("source", Json::obj([("type", Json::str("base64")), ("media_type", Json::str(m.clone())), ("data", Json::str(d.clone()))]))]))
+                                        .collect();
+                                    parts.push(Json::obj([("type", Json::str("text")), ("text", Json::str(c.clone()))]));
+                                    Json::obj([("role", Json::str(r.clone())), ("content", Json::Arr(parts))])
+                                } else {
+                                    Json::obj([("role", Json::str(r.clone())), ("content", Json::str(c.clone()))])
+                                }
+                            })
+                            .collect(),
+                    ),
+                ),
             ]),
         ),
         "gemini" => (
@@ -175,7 +277,14 @@ pub fn build_request(cfg: &Json, task: &str, payload: &Json) -> Result<Json, Str
                     "contents",
                     Json::Arr(
                         msgs.iter()
-                            .map(|(r, c)| Json::obj([("role", Json::str(if r == "assistant" { "model" } else { "user" })), ("parts", Json::Arr(vec![Json::obj([("text", Json::str(c.clone()))])]))]))
+                            .enumerate()
+                            .map(|(i, (r, c))| {
+                                let mut parts = vec![Json::obj([("text", Json::str(c.clone()))])];
+                                if Some(i) == last_user {
+                                    parts.extend(imgs.iter().map(|(m, d)| Json::obj([("inline_data", Json::obj([("mime_type", Json::str(m.clone())), ("data", Json::str(d.clone()))]))])));
+                                }
+                                Json::obj([("role", Json::str(if r == "assistant" { "model" } else { "user" })), ("parts", Json::Arr(parts))])
+                            })
                             .collect(),
                     ),
                 ),
@@ -189,7 +298,15 @@ pub fn build_request(cfg: &Json, task: &str, payload: &Json) -> Result<Json, Str
             };
             let limit = if base.contains("api.openai.com") { "max_completion_tokens" } else { "max_tokens" };
             let mut all = vec![Json::obj([("role", Json::str("system")), ("content", Json::Str(system))])];
-            all.extend(msgs.iter().map(|(r, c)| Json::obj([("role", Json::str(r.clone())), ("content", Json::str(c.clone()))])));
+            all.extend(msgs.iter().enumerate().map(|(i, (r, c))| {
+                if Some(i) == last_user && !imgs.is_empty() {
+                    let mut parts = vec![Json::obj([("type", Json::str("text")), ("text", Json::str(c.clone()))])];
+                    parts.extend(imgs.iter().map(|(m, d)| Json::obj([("type", Json::str("image_url")), ("image_url", Json::obj([("url", Json::str(format!("data:{m};base64,{d}")))]))])));
+                    Json::obj([("role", Json::str(r.clone())), ("content", Json::Arr(parts))])
+                } else {
+                    Json::obj([("role", Json::str(r.clone())), ("content", Json::str(c.clone()))])
+                }
+            }));
             let mut h = vec![("content-type", "application/json".to_string())];
             if !key.is_empty() {
                 h.push(("authorization", format!("Bearer {key}")));

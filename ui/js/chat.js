@@ -6,7 +6,7 @@ import { kvSet } from './store.js';
 import { aiReady, ask } from './ai.js';
 import { renderMd, extractBlocks, mdToPlain, insertable } from './md.js';
 import { applyAction, describe, findBook } from './actions.js';
-import { libraryContext, EDIT_MODES } from './aictx.js';
+import { libraryContext, EDIT_MODES, chapterMarked } from './aictx.js';
 
 const QUICK = {
   book: ['Continue this scene', 'Give me three ways this chapter could end', 'What is my protagonist missing emotionally?', 'Brainstorm a twist I haven’t seen coming'],
@@ -17,7 +17,7 @@ const QUICK = {
 function storyExcerpts() {
   const b = S.book, i = b.chapters.findIndex(c => c.id === S.chapterId);
   return b.chapters.slice(0, Math.max(0, i)).map(c => {
-    const t = (c.text || '').replace(/\s+/g, ' ').trim();
+    const t = chapterMarked(c).replace(/\s+/g, ' ').trim();
     return `[${c.title}] ${t.length > 700 ? t.slice(0, 300) + ' … ' + t.slice(-350) : t}`;
   }).join('\n').slice(-6000);
 }
@@ -68,7 +68,7 @@ export function createChat({ go, onInsert, compact = false, scope = 'book', flus
       if (lib) r = await ask('brainstorm', { messages, library: libraryContext(S.brainstorm.focus) });
       else {
         const c = S.book.chapters.find(c => c.id === S.chapterId) || S.book.chapters[0];
-        r = await ask('chat', { messages, before: (c.text || '').slice(-3500), earlier: storyExcerpts() });
+        r = await ask('chat', { messages, before: chapterMarked(c).slice(-3500), earlier: storyExcerpts() });
       }
       const m = { role: 'assistant', content: r.text.trim(), st: {} };
       msgs().push(m); fresh = m; setTimeout(() => { if (fresh === m) fresh = null; }, 1200);

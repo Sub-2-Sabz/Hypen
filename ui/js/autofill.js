@@ -4,6 +4,7 @@ import { h, ic, btn, sheet, toast, switchRow, fmt } from './lib.js';
 import { S, touch } from './state.js';
 import { ask, aiReady } from './ai.js';
 import { GENRES, TAGS, WARNINGS } from './bookmeta.js';
+import { chapterMarked } from './aictx.js';
 
 const uniq = (a) => [...new Set(a)];
 const pick = (list, allowed, max) => uniq((Array.isArray(list) ? list : []).map(x => String(x).trim()).map(x => allowed.find(a => a.toLowerCase() === x.toLowerCase()) || null).filter(Boolean)).slice(0, max);
@@ -27,10 +28,11 @@ export function parseDetails(text, allowed = { genres: GENRES, tags: TAGS, warni
 /** A spread of passages (start, middle, end) so the model sees the whole arc without reading every word. */
 export function excerpts(book, budget = 9000) {
   const ch = book.chapters.filter(c => (c.text || '').trim().length > 40);
+  const mk = new Map(ch.map(c => [c, chapterMarked(c)]));
   if (!ch.length) return '';
   const idx = uniq([0, Math.floor(ch.length / 2), ch.length - 1]).filter(i => i < ch.length);
   const per = Math.floor(budget / idx.length) - 60;
-  return idx.map(i => { const c = ch[i], t = c.text.trim(); return `[${c.title}]\n${i === ch.length - 1 && i > 0 ? t.slice(-per) : t.slice(0, per)}`; }).join('\n\n');
+  return idx.map(i => { const c = ch[i], t = (mk.get(c) || c.text).trim(); return `[${c.title}]\n${i === ch.length - 1 && i > 0 ? t.slice(-per) : t.slice(0, per)}`; }).join('\n\n');
 }
 
 export const enoughText = (book) => book.chapters.reduce((n, c) => n + (c.words || 0), 0) >= 120;

@@ -12,13 +12,14 @@ import { setSystemBars } from './bridge.js';
 import { brainstormView } from './brainstorm.js';
 import { wordsView } from './words.js';
 import { statsView } from './stats.js';
+import { castView } from './characters.js';
 import { applyLook, initHaptics } from './theme.js';
 import { initMotion, setDirection } from './motion.js';
 import { popBack } from './back.js';
 import { loadCustomFonts, ensureFont, isGoogle } from './fonts.js';
 
 const GLOBAL = new Set(['library', 'settings', 'brainstorm', 'words', 'stats']);
-const NAV = [['write', 'Write', 'write'], ['plan', 'Plan', 'plan'], ['assistant', 'Assistant', 'ai'], ['publish', 'Publish', 'publish']];
+const NAV = [['write', 'Write', 'write'], ['plan', 'Plan', 'plan'], ['cast', 'Cast', 'users'], ['assistant', 'Assistant', 'ai'], ['publish', 'Publish', 'publish']];
 const app = document.getElementById('app');
 let views = {}, builtFor = undefined, prev = 'library', globals = null;
 
@@ -52,6 +53,7 @@ function build() {
   if (S.book) {
     views.write = createWrite(go);
     views.plan = planView(go, openChapter);
+    views.cast = castView(go, { flush: () => views.write?.flush(), reload: () => views.write?.load(S.chapterId) });
     views.assistant = assistantView(go, openChapter);
     views.publish = publishView(go, () => views.write.flush(), reload);
     views.write.load(S.chapterId);

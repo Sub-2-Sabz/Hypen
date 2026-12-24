@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "HyPen",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "identifier": "app.hypen.writer",
   "build": { "frontendDist": "../ui" },
   "app": {
@@ -10,7 +10,7 @@
       { "title": "HyPen", "width": 1180, "height": 780, "minWidth": 360, "minHeight": 560 }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; connect-src * ipc: http://ipc.localhost"
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; connect-src * ipc: http://ipc.localhost"
     }
   },
   "bundle": {

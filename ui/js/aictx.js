@@ -1,6 +1,8 @@
 // What the AI is told about the writer, the book's style and the library. Kept in one place so every AI call agrees.
 import { core } from './bridge.js';
 import { S, bookWords } from './state.js';
+import { buildMap } from './editor.js';
+import { italicRanges, markItalics } from './thoughts.js';
 
 export const TONES = [['balanced', 'Balanced'], ['encouraging', 'Encouraging'], ['direct', 'Direct and blunt'], ['playful', 'Playful']];
 export const LENGTHS = [['brief', 'Brief'], ['normal', 'Normal'], ['detailed', 'Detailed']];
@@ -25,6 +27,22 @@ export function personaText() {
   return l.join('\n');
 }
 
+const MARKED = new WeakMap();
+/** A chapter's text with *asterisks* around italic runs (direct thoughts), for anything sent to the AI. Cached per chapter version. */
+export function chapterMarked(c) {
+  if (!c) return '';
+  if (!c.html) return c.text || '';
+  const hit = MARKED.get(c);
+  if (hit && hit.h === c.html) return hit.t;
+  let t = c.text || '';
+  try {
+    const root = new DOMParser().parseFromString(c.html, 'text/html').body, map = buildMap(root);
+    t = markItalics(map.text, italicRanges(map, root));
+  } catch { /* keep the plain text */ }
+  MARKED.set(c, { h: c.html, t });
+  return t;
+}
+
 const TENSE = { past: 'past tense', present: 'present tense' };
 const POV = { first: 'first person', second: 'second person', third: 'third person' };
 
@@ -34,7 +52,7 @@ export async function detectStyle(book = S.book) {
   const words = bookWords(book);
   const d = book.detected;
   if (d && Math.abs(d.sig - words) < Math.max(150, words * 0.1)) return d;
-  const texts = book.chapters.map(c => c.text || '').filter(t => t.trim()).slice(-8).map(t => t.slice(0, 6000));
+  const texts = book.chapters.map(c => chapterMarked(c)).filter(t => t.trim()).slice(-8).map(t => t.slice(0, 6000));
   if (!texts.length) return (book.detected = { tense: 'unknown', pov: 'unknown', dialect: 'us', confidence: 'low', sig: words });
   const r = await core('style_profile', { texts });
   return (book.detected = { ...r, sig: words });
@@ -58,6 +76,7 @@ export function styleText(book = S.book) {
   const dv = dia && dia !== 'auto' ? dia : e.dialect.v;
   l.push(`Spelling: ${dv === 'uk' ? 'UK' : 'US'} English.`);
   if (e.d?.dialogue_pct != null && e.d.words > 300) l.push(`Dialogue is about ${e.d.dialogue_pct}% of the text; average sentence length ${e.d.avg_sentence} words. Match this rhythm.`);
+  if (e.d?.thoughts > 0) l.push(`This book uses italic direct thoughts (${e.d.thoughts} found, shown as *asterisks* in excerpts). First-person present-tense thoughts inside ${POV[p.v] || 'the'} narration are intentional: never flag, rewrite or de-italicise them.`);
   if (e.notes) l.push(`Writer's style notes: ${e.notes}`);
   return l.join('\n');
 }

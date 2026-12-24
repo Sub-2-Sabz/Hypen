@@ -2,6 +2,44 @@
 //! The AI is told these as facts so it never "forgets" the book is in past tense or first person.
 use crate::json::Json;
 
+/// Pull out *italic* spans (direct thoughts). Returns the text with them blanked, and the spans themselves.
+/// A lone `*` ("* * *", "***", footnote marks) is never an italic marker.
+pub fn strip_thoughts(text: &str) -> (String, Vec<String>) {
+    let c: Vec<char> = text.chars().collect();
+    let (mut out, mut spans) = (String::with_capacity(text.len()), Vec::new());
+    let mut i = 0;
+    while i < c.len() {
+        let opens = c[i] == '*'
+            && c.get(i + 1).is_some_and(|n| !n.is_whitespace() && *n != '*')
+            && (i == 0 || !c[i - 1].is_alphanumeric() && c[i - 1] != '*');
+        if opens {
+            // find the closing marker on the same line
+            let mut j = i + 1;
+            let mut close = None;
+            while j < c.len() && c[j] != '\n' {
+                if c[j] == '*' && !c[j - 1].is_whitespace() && !c.get(j + 1).is_some_and(|n| n.is_alphanumeric() || *n == '*') {
+                    close = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(j) = close {
+                spans.push(c[i + 1..j].iter().collect());
+                out.push(' ');
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    (out, spans)
+}
+
+fn first_person(span: &str) -> bool {
+    words(span).any(|w| matches!(w.as_str(), "i" | "i'm" | "i've" | "i'll" | "i'd" | "me" | "my" | "mine" | "myself" | "we" | "our" | "us"))
+}
+
 /// Split narration from dialogue so tense and person are judged on narration only.
 /// Straight quotes toggle; curly quotes open/close explicitly.
 fn strip_dialogue(text: &str) -> (String, usize, usize) {
@@ -35,7 +73,9 @@ const US: &[&str] = &["color", "favor", "honor", "neighbor", "gray", "realize", 
 /// Profile of one or more texts. Returns JSON:
 /// {tense, pov, dialect, dialogue_pct, avg_sentence, words, confidence}
 pub fn profile(texts: &[&str]) -> Json {
-    let joined = texts.join("\n");
+    let joined_raw = texts.join("\n");
+    let (joined, spans) = strip_thoughts(&joined_raw);
+    let thoughts = spans.iter().filter(|t| first_person(t)).count();
     let (narr, spoken, total) = strip_dialogue(&joined);
     let (mut past, mut present) = (0usize, 0usize);
     let (mut first, mut second, mut third) = (0usize, 0usize, 0usize);
@@ -58,7 +98,7 @@ pub fn profile(texts: &[&str]) -> Json {
     let pov = if first + second + third < 6 { "unknown" } else if first >= second.max(third) && first as f64 >= third as f64 * 0.6 { "first" } else if second > third && second > first { "second" } else { "third" };
     let dialect = if uk > us && uk >= 2 { "uk" } else if us > 0 || uk == 0 { "us" } else { "uk" };
     let sentences = joined.split(|c| c == '.' || c == '!' || c == '?').filter(|s| s.split_whitespace().count() > 0).count().max(1);
-    let wc = joined.split_whitespace().count();
+    let wc = joined_raw.split_whitespace().count();
     let confidence = if count < 120 { "low" } else if count < 600 { "medium" } else { "high" };
     Json::obj([
         ("tense", Json::str(tense)),
@@ -67,6 +107,7 @@ pub fn profile(texts: &[&str]) -> Json {
         ("dialogue_pct", Json::Num(if total == 0 { 0.0 } else { (spoken as f64 * 100.0 / total as f64).round() })),
         ("avg_sentence", Json::Num((wc as f64 / sentences as f64).round())),
         ("words", Json::Num(wc as f64)),
+        ("thoughts", Json::Num(thoughts as f64)),
         ("confidence", Json::str(confidence)),
     ])
 }

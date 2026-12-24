@@ -1,6 +1,6 @@
 //! Live autocorrect (one small edit per keystroke) and whole-text auto format.
 use crate::json::Json;
-use crate::spell::{apply_case, is_word_char, known, norm, safe_fix, typo_fix};
+use crate::spell::{apply_case, is_word_char, known, norm, rank, safe_fix, typo_fix};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug)]
@@ -11,13 +11,15 @@ pub struct Opts {
     pub capitalize: bool,
     pub typos: bool,
     pub spacing: bool,
+    /// a/an agreement, doubled little words ("the the"), stuck caps ("THe", "tHE").
+    pub grammar: bool,
     /// Also accept a unique near-miss spelling fix.
     pub aggressive: bool,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, aggressive: false }
+        Opts { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, grammar: true, aggressive: false }
     }
 }
 
@@ -35,6 +37,7 @@ impl Opts {
             capitalize: f("capitalize", d.capitalize),
             typos: f("typos", d.typos),
             spacing: f("spacing", d.spacing),
+            grammar: f("grammar", d.grammar),
             aggressive: f("aggressive", d.aggressive),
         }
     }
@@ -90,14 +93,106 @@ fn cap_first(w: &str) -> String {
     it.next().map(|f| f.to_uppercase().collect::<String>() + it.as_str()).unwrap_or_default()
 }
 
+const DATES: [&str; 17] = [
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "april", "june", "july",
+    "september", "october", "november", "december", "wednesdays",
+];
+
+/// "THe" -> "The" and "tHE" -> "The" (caps lock or a slow shift key). Only when the lowercase form is a real word.
+fn repair_caps(word: &str, extra: &HashSet<String>) -> Option<String> {
+    let c: Vec<char> = word.chars().collect();
+    if c.len() < 3 || !c.iter().all(|x| x.is_alphabetic()) {
+        return None;
+    }
+    let lower = word.to_lowercase();
+    let tail_lower = c[2..].iter().all(|x| x.is_lowercase());
+    let stuck = c[0].is_uppercase() && c[1].is_uppercase() && tail_lower;
+    let flipped = c[0].is_lowercase() && c[1..].iter().all(|x| x.is_uppercase());
+    if !(stuck || flipped) || extra.contains(&lower) {
+        return None;
+    }
+    let r = rank(&lower);
+    // Short words need to be very common, so "IDs" or "PCs" are left alone.
+    if r == 2 || (r == 1 && c.len() >= 5) {
+        return Some(cap_first(&lower));
+    }
+    None
+}
+
+const REPEATABLE: [&str; 22] = [
+    "the", "a", "an", "to", "of", "and", "in", "it", "for", "on", "at", "as", "but", "or", "was", "with", "her", "his", "my", "you", "we", "they",
+];
+
+/// When `word` repeats the last word of `prefix` ("the the"), the char index where the first copy ends.
+fn repeat_cut(prefix: &str, word: &str) -> Option<usize> {
+    let lw = word.to_lowercase();
+    if !REPEATABLE.contains(&lw.as_str()) {
+        return None;
+    }
+    let body = prefix.strip_suffix(' ')?;
+    if body.ends_with(' ') {
+        return None;
+    }
+    let prev = body.rsplit(|c: char| !(c.is_alphabetic() || c == '\'' || c == '’')).next()?;
+    (prev.to_lowercase() == lw && prev.chars().count() == lw.chars().count()).then(|| body.len())
+}
+
+fn needs_an(word: &str) -> Option<bool> {
+    let w = word.to_lowercase();
+    if word.chars().filter(|c| c.is_uppercase()).count() >= 2 || w.len() < 2 || !w.chars().all(|c| c.is_alphabetic() || c == '\'' || c == '’') {
+        return None; // acronyms and odd tokens are left to the writer
+    }
+    const AN: [&str; 6] = ["hour", "honest", "honor", "honour", "heir", "unimportant"];
+    const A: [&str; 17] = [
+        "one", "once", "use", "usu", "uti", "uku", "ufo", "eu", "ewe", "ubi", "unanim", "uran", "urol", "uter", "unic", "unif", "univ",
+    ];
+    if AN.iter().any(|p| w.starts_with(p)) || w.starts_with("unin") || w.starts_with("unid") || w.starts_with("unim") {
+        return Some(true);
+    }
+    if A.iter().any(|p| w.starts_with(p)) || ["unit", "union", "uniq", "unis", "unil"].iter().any(|p| w.starts_with(p)) {
+        return Some(false);
+    }
+    let f = w.chars().next()?;
+    Some("aeiou".contains(f))
+}
+
+/// "a apple" -> "an apple": the byte range of the article at the end of `prefix` and its replacement.
+fn article_fix(prefix: &str, word: &str) -> Option<(usize, usize, String)> {
+    let body = prefix.strip_suffix(' ')?;
+    let start = body.rfind(|c: char| !c.is_alphabetic()).map(|i| i + body[i..].chars().next().map_or(1, char::len_utf8)).unwrap_or(0);
+    let art = &body[start..];
+    if !matches!(art, "a" | "an" | "A" | "An") {
+        return None;
+    }
+    if body[..start].ends_with(['-', '/', '\'']) {
+        return None;
+    }
+    let an = needs_an(word)?;
+    let want = match (art.starts_with('A'), an) {
+        (false, false) => "a",
+        (false, true) => "an",
+        (true, false) => "A",
+        (true, true) => "An",
+    };
+    (want != art).then(|| (start, start + art.len(), want.to_string()))
+}
+
 /// The corrected form of a word typed after `prefix`, if any.
 fn fix_word(word: &str, prefix: &str, o: &Opts, extra: &HashSet<String>, boundary_is_space: bool) -> String {
     let lw = norm(word);
     let mut w = word.to_string();
+    if o.grammar {
+        if let Some(f) = repair_caps(word, extra) {
+            w = f;
+        }
+    }
+    if o.capitalize && DATES.contains(&lw.as_str()) && !extra.contains(&lw) {
+        w = cap_first(&w);
+    }
     if o.capitalize && (lw == "i" || ["i'm", "i'll", "i've", "i'd"].contains(&lw.as_str())) {
         w = cap_first(&w);
     }
-    if o.typos && !known(&lw, extra) || o.typos && typo_fix(&lw).is_some() {
+    if o.typos && !extra.contains(&lw) && (!known(&lw, extra) || typo_fix(&lw).is_some()) {
         if let Some(f) = safe_fix(word, extra, o.aggressive) {
             w = f;
         }
@@ -156,7 +251,18 @@ pub fn live_fix(before: &str, o: &Opts, extra: &HashSet<String>) -> Option<Edit>
     let word: String = hc[s..].iter().collect();
     let prefix: String = hc[..s].iter().collect();
     let fixed = fix_word(&word, &prefix, o, extra, last == ' ');
-    (fixed != word).then(|| Edit { from: u16len(&prefix), to: hl, text: fixed })
+    if fixed != word {
+        return Some(Edit { from: u16len(&prefix), to: hl, text: fixed });
+    }
+    if o.grammar {
+        if let Some(cut) = repeat_cut(&prefix, &word) {
+            return Some(Edit { from: u16len(&prefix[..cut]), to: hl, text: String::new() });
+        }
+        if let Some((st, en, new)) = article_fix(&prefix, &word) {
+            return Some(Edit { from: u16len(&prefix[..st]), to: u16len(&prefix[..en]), text: new });
+        }
+    }
+    None
 }
 
 fn protected(chars: &[char]) -> Vec<bool> {
@@ -259,6 +365,15 @@ pub fn format_text(input: &str, o: &Opts, extra: &HashSet<String>) -> String {
             let word: String = chars[s..i].iter().collect();
             let in_prot = chars[s..i].iter().any(|c| matches!(c, '/' | '@')) || (s > 0 && matches!(chars[s - 1], '/' | '@' | '#' | '_' | '.') && s > 1 && chars[s - 2].is_alphanumeric());
             let fixed = if in_prot { word } else { fix_word(&word, &res, o, extra, true) };
+            if o.grammar && !in_prot {
+                if let Some(cut) = repeat_cut(&res, &fixed) {
+                    res.truncate(cut);
+                    continue;
+                }
+                if let Some((st, en, new)) = article_fix(&res, &fixed) {
+                    res.replace_range(st..en, &new);
+                }
+            }
             res.push_str(&fixed);
         } else {
             res.push(chars[i]);

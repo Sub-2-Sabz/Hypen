@@ -2,6 +2,7 @@
 import { core } from './bridge.js';
 import { h, uid, esc, debounce } from './lib.js';
 import { S, knownWords } from './state.js';
+import { italicRanges, markItalics, italicShare, stripMarks, hasMarks, marksToHtml } from './thoughts.js';
 
 const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'UL', 'OL', 'TABLE', 'TR', 'TD', 'TH', 'HR', 'PRE']);
 const LINE = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'TD', 'TH', 'PRE']);
@@ -167,7 +168,7 @@ export class Editor extends EventTarget {
     this.clearGhost();
     const blk = this.blockAtCaret();
     if (!blk || !text) return false;
-    blk.setAttribute('data-ghost', text);
+    blk.setAttribute('data-ghost', stripMarks(text));
     this.ghost = { text, blk };
     return true;
   }
@@ -203,8 +204,9 @@ export class Editor extends EventTarget {
     const r = makeRange(map, s, e);
     if (!r) return false;
     sel.removeAllRanges(); sel.addRange(r);
-    document.execCommand('insertText', false, text);
-    if (caret != null && caret >= e) this.setCaretIn(blk, caret + text.length - (e - s));
+    const plain = stripMarks(text);
+    if (hasMarks(text)) document.execCommand('insertHTML', false, marksToHtml(text)); else document.execCommand('insertText', false, text);
+    if (caret != null && caret >= e) this.setCaretIn(blk, caret + plain.length - (e - s));
     return true;
   }
   /** Underline findings in the text and put a dot in the margin of each affected paragraph. */
@@ -255,6 +257,26 @@ export class Editor extends EventTarget {
     return offsetOf(this.map, s.anchorNode, s.anchorOffset);
   }
   selectionText() { return this.hasSelection() ? getSelection().toString() : ''; }
+  /** The chapter text (or a slice of it) with *asterisks* around italics, for the AI. Same offsets as `text()` before marking. */
+  marked(from = 0, to) {
+    const map = buildMap(this.body);
+    return markItalics(map.text, italicRanges(map, this.body), from, to ?? map.text.length);
+  }
+  markedBeforeCaret(max = 4000) {
+    const off = this.caretOffset(), end = off == null ? this.text().length : off;
+    return this.marked(Math.max(0, end - max), end);
+  }
+  /** True when the text in [s, e) is mostly italic: a character's direct thought. */
+  isThought(s, e) {
+    const map = buildMap(this.body);
+    return italicShare(map.text, italicRanges(map, this.body), s, e) >= 0.6;
+  }
+  /** Insert AI-written text at the caret; *asterisks* become real italics. */
+  insertMarked(text) {
+    this.focus();
+    if (hasMarks(text)) document.execCommand('insertHTML', false, marksToHtml(text));
+    else document.execCommand('insertText', false, text);
+  }
   textBeforeCaret(max = 4000) {
     const off = this.caretOffset();
     if (off == null) return this.text().slice(-max);
@@ -273,7 +295,7 @@ export class Editor extends EventTarget {
     const r = makeRange(map, s, e);
     if (!r) return false;
     const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
-    document.execCommand('insertText', false, text);
+    if (hasMarks(text)) document.execCommand('insertHTML', false, marksToHtml(text)); else document.execCommand('insertText', false, text);
     return true;
   }
   insertAtCaret(text) {

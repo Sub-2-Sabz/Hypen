@@ -5,38 +5,8 @@ use std::sync::OnceLock;
 const RAW: &str = include_str!("../data/words.txt");
 const ALPHA: &str = "abcdefghijklmnopqrstuvwxyz'";
 
-/// Common slips, fixed without asking. Keys are lowercase.
-const TYPOS: &[(&str, &str)] = &[
-    ("teh", "the"), ("hte", "the"), ("taht", "that"), ("adn", "and"), ("nad", "and"), ("waht", "what"), ("wiht", "with"),
-    ("jsut", "just"), ("yuo", "you"), ("youre", "you're"), ("theyre", "they're"), ("thier", "their"), ("im", "I'm"),
-    ("ive", "I've"), ("dont", "don't"), ("cant", "can't"), ("wont", "won't"), ("didnt", "didn't"), ("doesnt", "doesn't"),
-    ("isnt", "isn't"), ("wasnt", "wasn't"), ("werent", "weren't"), ("arent", "aren't"), ("couldnt", "couldn't"),
-    ("wouldnt", "wouldn't"), ("shouldnt", "shouldn't"), ("havent", "haven't"), ("hasnt", "hasn't"), ("hadnt", "hadn't"),
-    ("thats", "that's"), ("whats", "what's"), ("theres", "there's"), ("recieve", "receive"), ("recieved", "received"),
-    ("definately", "definitely"), ("definatly", "definitely"), ("seperate", "separate"), ("occured", "occurred"),
-    ("occurence", "occurrence"), ("untill", "until"), ("wich", "which"), ("alot", "a lot"), ("becuase", "because"),
-    ("becasue", "because"), ("beleive", "believe"), ("freind", "friend"), ("wierd", "weird"), ("tommorow", "tomorrow"),
-    ("tomorow", "tomorrow"), ("accross", "across"), ("existance", "existence"), ("goverment", "government"),
-    ("enviroment", "environment"), ("embarass", "embarrass"), ("neccessary", "necessary"), ("necesary", "necessary"),
-    ("noticable", "noticeable"), ("publically", "publicly"), ("rythm", "rhythm"), ("sieze", "seize"),
-    ("succesful", "successful"), ("sucessful", "successful"), ("truely", "truly"), ("wether", "whether"),
-    ("thru", "through"), ("thoguht", "thought"), ("thougth", "thought"), ("shoudl", "should"), ("woudl", "would"),
-    ("coudl", "could"), ("aswell", "as well"), ("incase", "in case"), ("infront", "in front"), ("eachother", "each other"),
-    ("alright", "all right"), ("ofcourse", "of course"), ("abit", "a bit"), ("noone", "no one"), ("tho", "though"),
-    ("peice", "piece"), ("beautifull", "beautiful"), ("begining", "beginning"), ("calender", "calendar"),
-    ("camoflage", "camouflage"), ("catagory", "category"), ("cemetary", "cemetery"), ("collegue", "colleague"),
-    ("comming", "coming"), ("committment", "commitment"), ("concious", "conscious"), ("dissapear", "disappear"),
-    ("dissapoint", "disappoint"), ("doesn;t", "doesn't"), ("embarassed", "embarrassed"), ("excersize", "exercise"),
-    ("explaination", "explanation"), ("foriegn", "foreign"), ("fourty", "forty"), ("gaurd", "guard"),
-    ("grammer", "grammar"), ("harrass", "harass"), ("humourous", "humorous"), ("immediatly", "immediately"),
-    ("independant", "independent"), ("knowlege", "knowledge"), ("liason", "liaison"), ("maintenence", "maintenance"),
-    ("millenium", "millennium"), ("mispell", "misspell"), ("neice", "niece"), ("occassion", "occasion"),
-    ("persistant", "persistent"), ("posession", "possession"), ("prefered", "preferred"), ("priviledge", "privilege"),
-    ("reccomend", "recommend"), ("refered", "referred"), ("relevent", "relevant"), ("resistence", "resistance"),
-    ("responsability", "responsibility"), ("sargent", "sergeant"), ("sentance", "sentence"), ("supercede", "supersede"),
-    ("suprise", "surprise"), ("tounge", "tongue"), ("tyrany", "tyranny"), ("vaccuum", "vacuum"), ("wensday", "Wednesday"),
-    ("whereever", "wherever"), ("writting", "writing"), ("yeild", "yield"), ("youself", "yourself"),
-];
+/// Common slips, fixed without asking: one `wrong right` pair per line, keys lowercase.
+const TYPO_DATA: &str = include_str!("../data/typos.txt");
 
 const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
@@ -59,7 +29,17 @@ fn dict() -> &'static HashMap<String, u8> {
 
 fn typos() -> &'static HashMap<&'static str, &'static str> {
     static T: OnceLock<HashMap<&str, &str>> = OnceLock::new();
-    T.get_or_init(|| TYPOS.iter().copied().collect())
+    T.get_or_init(|| TYPO_DATA.lines().filter_map(|l| l.split_once(' ')).collect())
+}
+
+/// Number of built-in typo fixes (shown in settings and checked by tests).
+pub fn typo_count() -> usize {
+    typos().len()
+}
+
+/// Dictionary rank: 0 unknown or rare, 1 known, 2 common.
+pub fn rank(word: &str) -> u8 {
+    dict().get(&norm(word)).copied().unwrap_or(0)
 }
 
 pub fn norm(w: &str) -> String {
