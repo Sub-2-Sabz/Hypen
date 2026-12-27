@@ -9,6 +9,42 @@ import { PRESETS, presetOf, applyPreset, listModels } from './providers.js';
 import { typographySheet } from './typography.js';
 import { stack } from './fonts.js';
 
+import { upd, repoOf, latest, checkForUpdate, updateSheet, updateLabel, cleanRepo } from './updater.js';
+import { VERSION } from './version.js';
+import { memoryStatus, refreshMemory } from './bookmem.js';
+
+
+/** Version, update check and where updates come from. */
+function updateCard(set) {
+  const u = upd();
+  const status = h('div', { class: 't-small muted' }, updateLabel());
+  const paint = () => { status.textContent = updateLabel(); };
+  return h('div', { class: 'stack', style: { padding: '0 16px 8px' } },
+    h('div', { class: 'row', style: { alignItems: 'center' } },
+      h('div', { class: 'grow' }, h('b', {}, `HyPen ${VERSION}`), status),
+      btn(latest.info?.found ? 'Update' : 'Check', async () => { if (latest.info?.found) return updateSheet(); await checkForUpdate(); paint(); if (latest.info?.found) updateSheet(); else if (!latest.error) toast('You are up to date.'); }, latest.info?.found ? '' : 'tonal')),
+    switchRow('Check automatically', 'Looks for a new version when the app opens', u.auto !== false, v => set('update.auto', v)),
+    field('Where updates come from', input({ value: u.repo || repoOf(), placeholder: 'owner/repository', autocapitalize: 'off', autocomplete: 'off', onChange: e => { const r = cleanRepo(e.target.value); e.target.value = r; set('update.repo', r); } })),
+    field('GitHub access token (only for a private repository)', input({ type: 'password', value: u.token, autocomplete: 'off', autocapitalize: 'off', placeholder: 'Leave empty for a public repository', onChange: e => set('update.token', e.target.value.trim()) })));
+}
+
+/** Shows how much of the open book the AI has read, and lets the writer refresh it. */
+function memoryCard() {
+  const status = h('p', { class: 't-small muted' });
+  const bar = h('div', { class: 'mem-bar' }, h('i'));
+  const paint = (st = memoryStatus()) => {
+    const pct = st.total ? Math.round((st.done / st.total) * 100) : 100;
+    bar.firstChild.style.width = pct + '%';
+    status.textContent = !S.book ? 'Open a book to see its memory.' : !st.total ? 'Chapters under 120 words are read as they are.' : st.stale ? `${st.done} of ${st.total} chapters summarised. ${st.stale} will update when you pause.` : `All ${st.total} chapters summarised. The AI can see the whole book.`;
+  };
+  paint();
+  return h('div', { class: 'stack', style: { padding: '0 16px 8px' } },
+    h('p', { class: 't-small muted' }, 'The AI keeps a short summary of every chapter and pulls up relevant passages from earlier chapters, so it knows your whole story while you write one scene.'),
+    bar, status,
+    h('div', { class: 'row wrap' },
+      btn('Refresh now', async () => { if (!S.book) return; toast('Reading every chapter…'); const n = await refreshMemory({ force: true, onProgress: paint }); paint(); toast(n ? `Summarised ${n} chapter${n === 1 ? '' : 's'}.` : 'Nothing to summarise yet.'); }, 'tonal', 'refresh')));
+}
+
 export function settingsView(back) {
   const root = h('div', { class: 'view' });
   const set = (path, v) => { const k = path.split('.'); let o = S.settings; while (k.length > 1) o = o[k.shift()]; o[k[0]] = v; saveSettings(); };
@@ -47,11 +83,14 @@ export function settingsView(back) {
             btn('Load my models', async () => { try { toast('Asking ' + PRESETS[preset].label + '…'); const l = await listModels(ai); if (!l.length) throw new Error('The service returned no models.'); (ai.fetched ||= {})[preset] = l; saveSettings(); draw(); toast(`${l.length} models loaded.`); } catch (e) { toast(e.message + ' Check the key and address.'); } }, 'outlined'),
             btn('Test connection', async () => { try { toast('Testing…'); const r = await ask('chat', { _silent: true, messages: [{ role: 'user', content: 'Reply with the single word: ready' }], max_tokens: 20 }); toast('Connected: ' + r.text.trim().slice(0, 40)); } catch (e) { toast(e.message); } }, 'tonal'))),
         h('div', { style: { padding: '0 16px 8px' } }, suggestPanel(() => {})),
+        sw('Book memory', 'Let the AI read a summary of every chapter, not only the open one', 'ai.memory', ai.memory !== false),
         sw('Live story checks', 'Underline plot holes and contradictions as you write', 'ai.check', ai.check),
         sw('Auto-fix with undo', 'Polish each finished sentence. One tap undoes it.', 'ai.autofix', ai.autofix),
         h('div', { class: 'sect' }, 'AI editing'),
         h('div', { style: { padding: '0 16px' } }, h('p', { class: 't-small muted', style: { marginBottom: '10px' } }, 'Whether the chat and the Brainstormer may change your chapters, details and books. Every change is saved to Version history first.'),
           seg(EDIT_MODES, ai.edit || 'off', v => set('ai.edit', v))),
+        h('div', { class: 'sect' }, 'Book memory'),
+        memoryCard(),
         h('div', { class: 'sect' }, 'You and your AI'),
         h('div', { style: { padding: '0 16px' }, class: 'stack' },
           h('p', { class: 't-small muted' }, 'The AI reads this in every chat and suggestion, so it works the way you do.'),
@@ -67,8 +106,9 @@ export function settingsView(back) {
         h('div', { style: { padding: '0 16px' } }, field('Pen name', input({ value: s.author, placeholder: 'Used for new books', onChange: e => set('author', e.target.value.trim()) }))),
         h('div', { class: 'sect' }, `Dictionary (${fmt(s.dict.length)} words)`),
         h('div', { class: 'row wrap', style: { padding: '0 16px' } }, s.dict.length ? s.dict.slice(0, 60).map(w => h('button', { class: 'chip sl', 'aria-label': `Remove ${w}`, onClick: () => { s.dict.splice(s.dict.indexOf(w), 1); saveSettings(); draw(); } }, w, ic('close'))) : h('p', { class: 't-small muted' }, 'Words you add while writing appear here. Character and place names are added automatically.')),
-        h('div', { class: 'sect' }, 'About'),
-        h('div', { style: { padding: '0 16px 24px' }, class: 't-small muted' }, 'HyPen 0.1. Your books stay on this device.'))));
+        h('div', { class: 'sect' }, 'About and updates'),
+        updateCard(set),
+        h('div', { style: { padding: '0 16px 24px' }, class: 't-small muted' }, 'Your books stay on this device.'))));
   }
   return { el: root, show: draw };
 }

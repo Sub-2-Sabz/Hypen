@@ -3,6 +3,7 @@ import { core } from './bridge.js';
 import { S, bookWords } from './state.js';
 import { buildMap } from './editor.js';
 import { italicRanges, markItalics } from './thoughts.js';
+import { memoryText } from './bookmem.js';
 
 export const TONES = [['balanced', 'Balanced'], ['encouraging', 'Encouraging'], ['direct', 'Direct and blunt'], ['playful', 'Playful']];
 export const LENGTHS = [['brief', 'Brief'], ['normal', 'Normal'], ['detailed', 'Detailed']];
@@ -114,7 +115,7 @@ export function libraryContext(focusId, budget = 13000) {
     const beats = (b.plan?.beats || []).slice(0, focus ? 25 : 6).map((x, i) => `${i + 1}. ${x.title}${x.text && focus ? ': ' + x.text.slice(0, 120) : ''}`).join(' | ');
     if (beats) l.push(`  Outline: ${beats}`);
     l.push('  Chapters: ' + b.chapters.slice(0, focus ? 60 : 24).map((c, i) => `${i + 1}. ${c.title} (${c.words || 0}w)`).join('; '));
-    if (focus) for (const c of b.chapters.slice(-12)) { const t = (c.text || '').replace(/\s+/g, ' ').trim(); if (t) l.push(`  [${c.title}] ${t.length > 600 ? t.slice(0, 280) + ' … ' + t.slice(-280) : t}`); }
+    if (focus) { const m = memoryText(b, { budget: 5500 }); if (m) l.push('  Story so far, every chapter:\n' + m.split('\n').map(x => '    ' + x).join('\n')); }
     return l.join('\n');
   });
   let out = '', i = 0;

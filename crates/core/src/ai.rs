@@ -48,6 +48,14 @@ fn context(p: &Json) -> String {
     if !bible.is_empty() { ctx.push_str(&format!("\n\nStory bible:\n{bible}")); }
     let outline = s(p, "outline");
     if !outline.is_empty() { ctx.push_str(&format!("\n\nPlanned outline:\n{outline}")); }
+    let memory = s(p, "memory");
+    if !memory.is_empty() {
+        ctx.push_str(&format!("\n\nThe whole book so far, chapter by chapter (you can see EVERY chapter through these summaries, not just the one being edited; trust them for earlier events, names, places and promises):\n{memory}"));
+    }
+    let related = s(p, "related");
+    if !related.is_empty() {
+        ctx.push_str(&format!("\n\nPassages from other chapters that look relevant to the text being written (exact wording; use them to stay consistent):\n{related}"));
+    }
     ctx
 }
 
@@ -172,6 +180,11 @@ Score each trait 0 to 100. Do not invent plot events that contradict the book fa
             format!("{VOICE} Act as a continuity editor. Find plot holes, contradictions with the story bible or earlier text, timeline errors, impossible knowledge, and character inconsistencies in the new text. Only report real problems you can quote. Reply with JSON only: an array of {{\"level\":\"error|warn|info\",\"kind\":\"plot_hole|continuity|timeline|character|logic\",\"msg\":\"short explanation\",\"quote\":\"exact short quote from the new text\",\"fix\":\"optional suggestion\"}}. Reply [] if nothing is wrong.{ctx}\n\nOutline:\n{}", s(p, "outline")),
             vec![("user".into(), format!("Earlier text (summary or excerpt):\n{}\n\nNew text to check:\n{}", s(p, "earlier"), p.get("text").as_str()))],
             900,
+        ),
+        "summarize" => (
+            format!("{VOICE} You keep the author's continuity notes. Summarize the chapter in 3 to 6 plain sentences, in the book's own tense. Cover what happens, who is present and where, what changes or is decided, what is revealed or promised, and any thread left open. Name people and places exactly as written. No opinions, no markdown, no preamble.{}", if s(p, "style").is_empty() { String::new() } else { format!("\n\nWriting style:\n{}", s(p, "style")) }),
+            vec![("user".into(), format!("Chapter: {}\n\n{}", s(p, "title"), window(&s(p, "text"), 14000)))],
+            420,
         ),
         "words" => (
             format!("{VOICE} The writer wants better word choices. Give 8 alternatives for the target word that fit the sentence's tense, tone and register, best first. One per line in the form `word - 3 to 6 word nuance`. No numbering, no intro, no extra text.{ctx}"),

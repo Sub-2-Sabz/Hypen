@@ -3,17 +3,23 @@ import { core, httpPost } from './bridge.js';
 import { S, bus, emit, bibleText, outlineText, trackAi } from './state.js';
 import { bookContext, personaText, chapterMarked } from './aictx.js';
 import { stripMarks } from './thoughts.js';
+import { memoryFor } from './bookmem.js';
 
 export const aiReady = () => {
   const a = S.settings.ai;
   return !!a.model && (!!a.key || /localhost|127\.0\.0\.1|192\.168\./.test(a.base_url));
 };
 
+/** Which calls see the whole book, and how much of it. */
+const MEMORY_KINDS = { ghost: 'live', suggest: 'live', fix: 'live', rewrite: 'live', charchat: 'live', visualize: 'live', check: 'full', chat: 'full' };
+
 export async function ask(task, payload) {
   const cfg = S.settings.ai;
   const lib = task === 'brainstorm';
   let ctx;
   try { ctx = lib ? { persona: personaText(), edit_mode: cfg.edit || 'off' } : await bookContext(); } catch { ctx = {}; }
+  const kind = MEMORY_KINDS[task];
+  if (kind && !lib) { try { Object.assign(ctx, memoryFor(kind, `${payload.messages?.at(-1)?.content || ''}\n${payload.before || payload.text || payload.selection || ''}`)); } catch { /* memory is a bonus */ } }
   const req = await core('ai_request', { cfg, task, payload: { ...ctx, ...payload, bible: lib ? '' : bibleText(), outline: lib ? '' : outlineText() } });
   const res = await httpPost(req.url, req.headers, req.body);
   try {

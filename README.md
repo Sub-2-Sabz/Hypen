@@ -40,6 +40,13 @@ PDF export is Latin-only. `.doc` is RTF content. No cloud sync or comments yet.
 - **Export** is in the library menu, the editor's More menu and the Publish tab.
 - Android: back button steps back through sheets and screens (press twice on the library to exit), the keyboard lifts sheets, and the system bars match the theme.
 
+## Added in 1.0
+- **Whole-book AI memory.** The AI keeps a short summary of every chapter and pulls relevant passages from earlier ones, so it knows your whole story, not only the open chapter. Settings → Book memory.
+- **Characters are easier to find.** Home → Characters, the book menu, the editor's ⋮ menu and the Cast tab.
+- **Automatic releases.** Every push to `main`/`master` builds Windows, Linux and Android and publishes a GitHub release named `v<version.txt>.<run number>` (for example v1.0.7). Change the first part in `version.txt`.
+- **In-app updates.** HyPen checks the latest release of this repository when it opens (at most every 6 hours) and can download and install it: Android opens the system installer (allow "Install unknown apps" once), Windows runs the installer, Linux swaps the AppImage or opens the .deb/.rpm. Settings → About and updates. For a private repository add a GitHub token there.
+- **One-time Android reinstall.** Builds are now signed with a fixed key (`src-tauri/android/hypen-release.jks`), so future updates install over each other. Builds made before 1.0 used a different key: export your books, uninstall the old app once, then install 1.0. To use your own key instead, add repository secrets `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD`.
+
 ## Added in 0.5
 - **Characters:** a Cast tab in every book. Find characters the app spots in your chapters (offline) or ask the AI to scan, create your own, and open a character page with Looks, Mind, Story, Board and Chat. "Find lookalikes" suggests characters a description reminds you of, searches AniList, Jikan (MyAnimeList) and Wikipedia for photos, and "Visualize" builds a full sheet with lines you can paste straight into a chapter. Photos you attach are read by vision models; the AI names only fictional characters, never real people.
 - **Autocorrect:** about 480 built-in typo fixes (in `crates/core/data/typos.txt`), plus a/an agreement, doubled words ("the the"), stuck caps ("THe"), and capitalised days and months. Your own dictionary always wins. Turn the grammar rules off in Settings.

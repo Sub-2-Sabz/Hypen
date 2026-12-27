@@ -1,6 +1,7 @@
 // Library: the home screen. A "continue writing" card, today's progress, quick tools and the shelf of books.
+import { updateBanner } from './updater.js';
 import { h, ic, icon, iconBtn, btn, sheet, menu, field, input, toast, fmt, confirmSheet } from './lib.js';
-import { S, newBook, openBook, removeBook, bookWords, touch, saveSettings, writtenToday } from './state.js';
+import { S, on, newBook, openBook, removeBook, bookWords, touch, saveSettings, writtenToday } from './state.js';
 import { bookDetailsSheet, statusLabel } from './bookmeta.js';
 import { importSheet } from './import.js';
 import { exportSheet } from './exporter.js';
@@ -60,6 +61,7 @@ export function libraryView(go) {
     { icon: 'image', label: 'Details, cover and genres', onSelect: () => bookDetailsSheet(b, draw) },
     { icon: 'ai', label: 'Fill details with AI', sub: 'Synopsis, genres, tags and style', onSelect: () => autoFillBook(b, draw) },
     { icon: 'upload', label: 'Add chapters from a file or Google Doc', onSelect: () => importSheet({ go, book: b, onDone: draw }) },
+    { icon: 'users', label: 'Characters', sub: 'Visualize your cast and build character sheets', onSelect: () => { openBook(b.id); go('cast'); } },
     { icon: 'brain', label: 'Brainstorm about this book', onSelect: () => { S.brainstorm.focus = b.id; go('brainstorm'); } },
     { divider: true },
     { icon: 'trash', label: 'Delete book', danger: true, onSelect: async () => { if (await confirmSheet(`Delete “${b.title}”?`, `All ${b.chapters.length} chapters, notes and the story bible will be removed from this device. Back up first if you might want them.`)) { await removeBook(b.id); draw(); } } },
@@ -92,6 +94,7 @@ export function libraryView(go) {
         iconBtn('upload', 'Import a novel', () => importSheet({ go, onDone: draw })), iconBtn('settings', 'Settings', () => go('settings'))),
       h('div', { class: 'scroll' },
         h('div', { class: 'hero' }, h('div', { class: 't-small muted' }, name ? `${greeting()}, ${name}` : greeting()), h('h1', { class: 't-display' }, books.length ? 'Your books' : 'Your first book starts here')),
+        updateBanner(),
         books.length ? [
           continueCard(latest, st),
           h('div', { class: 'stats' },
@@ -100,6 +103,7 @@ export function libraryView(go) {
             h('div', { class: 'stat-pill', style: { '--i': 3 } }, ic('stats'), h('b', {}, String(books.length)), h('span', {}, books.length === 1 ? 'book' : 'books')))] : null,
         h('div', { class: 'sect-h' }, 'Tools'),
         h('div', { class: 'tools-grid' },
+          tool(1, 'users', 'Characters', 'Visualize your cast, find lookalikes, build character sheets', () => books.length ? pickBook('Characters of which book?', b => { openBook(b.id); go('cast'); }) : toast('Create a book first.')),
           tool(2, 'brain', 'Brainstormer', 'Plan books, fix plots, ask anything about your library', () => go('brainstorm')),
           tool(3, 'dict', 'Words', 'Dictionary, thesaurus, wiki and word bank', () => go('words')),
           tool(4, 'stats', 'Stats', 'Words written, AI help, streaks and goals', () => go('stats')),
@@ -119,5 +123,6 @@ export function libraryView(go) {
       books.length ? h('button', { class: 'fab sl', onClick: () => bookSheet(null) }, ic('add'), 'New book') : null);
   }
   const show = () => { draw(); root.querySelectorAll('.stat-pill b').forEach(b => { const raw = b.textContent, n = +raw.replace(/,/g, ''); if (Number.isFinite(n) && n > 1) countUp(b, n, 800); }); };
+  on('update', () => { if (S.view === 'library') draw(); });
   return { el: root, show };
 }

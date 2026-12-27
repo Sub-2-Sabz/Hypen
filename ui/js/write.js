@@ -5,6 +5,7 @@ const buildText = (n) => buildMap(n).text;
 import { h, ic, icon, iconBtn, btn, sheet, menu, toast, field, input, textarea, seg, fmt, bars, confirmSheet, debounce } from './lib.js';
 import { S, countWords, on, emit, touch, chapter, addChapter, moveChapter, deleteChapter, bookWords, logWords, snapshot, knownWords, saveSettings, writtenToday } from './state.js';
 import { stripMarks, hasMarks, marksToHtml } from './thoughts.js';
+import { refreshMemorySoon } from './bookmem.js';
 import { suggestMode, ghostLength, delayFor, firstWord, suggestSheet, QUIET_WORDS } from './suggest.js';
 import { aiReady, ask, findings, setFindings, localContinuity, storyCheck, allFindings, onFindings } from './ai.js';
 import { createChat } from './chat.js';
@@ -44,6 +45,7 @@ export function createWrite(go) {
   // ---- chapter loading & saving --------------------------------------------------
   let loaded = null; // id of the chapter the editor currently holds
   function load(id) {
+    refreshMemorySoon(2500);
     flush();
     stopSync();
     S.chapterId = id;
@@ -149,6 +151,7 @@ export function createWrite(go) {
   function moreMenu() {
     menu([
       { icon: 'download', label: 'Export', sub: 'Word, PDF, EPUB and more', onSelect: () => exportSheet(S.book, { chapterId: loaded, flush }) },
+      { icon: 'users', label: 'Characters', sub: 'Cast, lookalikes and character sheets', onSelect: () => go('cast') },
       { icon: 'dict', label: 'Words', sub: 'Dictionary, thesaurus, wiki and better words', onSelect: wordsHere },
       { icon: 'brain', label: 'Brainstormer', sub: 'Ask about all your books', onSelect: () => { flush(); go('brainstorm'); } },
       { icon: 'eye', label: 'Focus mode', sub: 'Hide everything but the page', onSelect: focusMode },
@@ -582,6 +585,7 @@ export function createWrite(go) {
   }
   desk.addEventListener('scroll', closePop, { passive: true });
   ed.body.addEventListener('input', closePop);
+  ed.body.addEventListener('input', () => { S.lastTyped = Date.now(); refreshMemorySoon(30000); });
 
   // ---- collaboration ---------------------------------------------------------------------------
   function collabSheet() {

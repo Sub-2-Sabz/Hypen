@@ -13,6 +13,7 @@ import { brainstormView } from './brainstorm.js';
 import { wordsView } from './words.js';
 import { statsView } from './stats.js';
 import { castView } from './characters.js';
+import { startUpdateChecks } from './updater.js';
 import { applyLook, initHaptics } from './theme.js';
 import { initMotion, setDirection } from './motion.js';
 import { popBack } from './back.js';
@@ -116,4 +117,5 @@ on('settings', applyTheme);
   if (S.books.length === 1 && new URLSearchParams(location.search).has('open')) { openBook(S.books[0].id); go('write'); }
   window.__hypen = { S, go, openBook, get views() { return views; } };
   if (S.book) localContinuity();
+  startUpdateChecks();
 })();

@@ -1,18 +1,62 @@
-name: Build apps
+name: Build and release
+
+# Every push to main/master builds HyPen for Windows, Linux and Android and publishes a GitHub Release
+# (version = the number in version.txt + this run's number, e.g. 1.0.7). The app's built-in updater reads that release.
+# Files are attached to the release instead of workflow artifacts, so the artifact storage quota never fills up.
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
-    tags: ["v*"]
+    paths-ignore: ["**.md", "branding/**"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          BASE=$(tr -d '[:space:]' < version.txt)
+          VERSION="$BASE.${{ github.run_number }}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Create a draft release (published when every build has succeeded)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          NOTES=$(printf '%s\n\nBuilt from commit %s.' "${COMMIT_MESSAGE:-Manual build}" "${GITHUB_SHA::7}")
+          gh release create "v${{ steps.v.outputs.version }}" --draft --target "$GITHUB_SHA" \
+            --title "HyPen ${{ steps.v.outputs.version }}" --notes "$NOTES"
+
   desktop:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp the version into the app
+        run: |
+          V=${{ needs.prepare.outputs.version }}
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$V\"/" src-tauri/tauri.conf.json
+          sed -i "0,/^version = \".*\"/s//version = \"$V\"/" src-tauri/Cargo.toml
+          printf "export const VERSION = '%s';\nexport const REPO = '%s';\n" "$V" "${{ github.repository }}" > ui/js/version.js
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: "src-tauri" }
@@ -21,16 +65,37 @@ jobs:
       - run: cargo install tauri-cli --version "^2" --locked
       - run: cargo tauri build
         working-directory: src-tauri
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hypen-${{ matrix.os }}
-          path: src-tauri/target/release/bundle/**/*
+      - name: Attach the installers to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ needs.prepare.outputs.version }}
+          B=src-tauri/target/release/bundle
+          mkdir -p out
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            cp $B/nsis/*.exe "out/HyPen-$V-windows-x64-setup.exe"
+            cp $B/msi/*.msi "out/HyPen-$V-windows-x64.msi"
+          else
+            cp $B/appimage/*.AppImage "out/HyPen-$V-linux-x64.AppImage"
+            cp $B/deb/*.deb "out/HyPen-$V-linux-x64.deb"
+            cp $B/rpm/*.rpm "out/HyPen-$V-linux-x64.rpm"
+          fi
+          ls -la out
+          gh release upload "v$V" out/* --clobber
+
   android:
+    needs: prepare
     runs-on: ubuntu-22.04
     env:
       NDK_HOME: /usr/local/lib/android/sdk/ndk/26.1.10909125
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp the version into the app
+        run: |
+          V=${{ needs.prepare.outputs.version }}
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$V\"/" src-tauri/tauri.conf.json
+          sed -i "0,/^version = \".*\"/s//version = \"$V\"/" src-tauri/Cargo.toml
+          printf "export const VERSION = '%s';\nexport const REPO = '%s';\n" "$V" "${{ github.repository }}" > ui/js/version.js
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: android-actions/setup-android@v3
@@ -43,7 +108,7 @@ jobs:
       - run: cargo install tauri-cli --version "^2" --locked
       - run: cargo tauri android init
         working-directory: src-tauri
-      - name: Apply HyPen icons, insets and file saving
+      - name: Apply HyPen icons, insets, file saving and in-app updates
         working-directory: src-tauri
         run: |
           # Icons must be generated AFTER init, or the template's default icon wins.
@@ -54,19 +119,33 @@ jobs:
           { echo "$PKG"; tail -n +2 android/MainActivity.kt; } > "$MA"
           mkdir -p gen/android/app/src/main/res/values
           printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <color name="ic_launcher_background">#000000</color>\n</resources>\n' > gen/android/app/src/main/res/values/ic_launcher_background.xml
-          head -3 "$MA"; find gen/android/app/src/main/res -name "ic_launcher*" | head
+          python3 ../scripts/patch_android_manifest.py gen/android/app/src/main
       - run: cargo tauri android build --apk --target aarch64
         working-directory: src-tauri
-      - name: Sign APK so it installs on a phone
+      - name: Sign the APK with the same key every time
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          # Android only installs an update over an app signed with the SAME key, so the key lives in the repo
+          # (src-tauri/android/hypen-release.jks). To use your own, add the secrets ANDROID_KEYSTORE_B64 (base64 of a
+          # .jks/.p12 file with alias "hypen") and ANDROID_KEYSTORE_PASSWORD. Never change it after people installed the app.
+          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > release.jks; PASS="$KEYSTORE_PASS"; else cp src-tauri/android/hypen-release.jks release.jks; PASS=hypen123; fi
           APK=$(find src-tauri/gen/android -name "*-unsigned.apk" | head -1)
           echo "Found $APK"
           BT=$ANDROID_HOME/build-tools/34.0.0
-          keytool -genkeypair -keystore hypen.jks -alias hypen -keyalg RSA -keysize 2048 -validity 10000 -storepass hypen123 -keypass hypen123 -dname "CN=HyPen"
           $BT/zipalign -f -p 4 "$APK" aligned.apk
-          $BT/apksigner sign --ks hypen.jks --ks-pass pass:hypen123 --key-pass pass:hypen123 --out HyPen.apk aligned.apk
-          $BT/apksigner verify HyPen.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hypen-android-apk
-          path: HyPen.apk
+          $BT/apksigner sign --ks release.jks --ks-pass pass:$PASS --key-pass pass:$PASS --out "HyPen-${{ needs.prepare.outputs.version }}-android-arm64.apk" aligned.apk
+          $BT/apksigner verify --print-certs "HyPen-${{ needs.prepare.outputs.version }}-android-arm64.apk" | head -3
+          gh release upload "v${{ needs.prepare.outputs.version }}" "HyPen-${{ needs.prepare.outputs.version }}-android-arm64.apk" --clobber
+
+  publish:
+    needs: [prepare, desktop, android]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "v${{ needs.prepare.outputs.version }}" --draft=false --latest

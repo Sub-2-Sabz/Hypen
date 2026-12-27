@@ -467,3 +467,22 @@ fn italic_rules_reach_the_model() {
     let r = call("fix", r#"{"text":"She walk home.","style":"Point of view: third person."}"#);
     assert!(!r.contains("italic direct thought of a character"));
 }
+
+#[test]
+fn whole_book_memory_reaches_the_model() {
+    let cfg = r#"{"provider":"openai","key":"k","model":"m","base_url":"http://x/v1"}"#;
+    let call = |task: &str, payload: &str| {
+        api::call("ai_request", &format!(r#"{{"cfg":{cfg},"task":"{task}","payload":{payload}}}"#))
+    };
+    let memory = "Chapter 1 (Arrival): Mara reaches Harrow Bay.\\nChapter 2 (The Letter): Tobias hides the letter.";
+    let r = call("check", &format!(r#"{{"text":"She opened the door.","memory":"{memory}","related":"[Chapter 2] Tobias hides the letter under the stairs."}}"#));
+    assert!(r.contains("EVERY chapter"), "memory heading missing");
+    assert!(r.contains("Harrow Bay") && r.contains("Tobias hides the letter"), "chapter summaries missing");
+    assert!(r.contains("Passages from other chapters"), "related passages missing");
+    // Without memory the blocks are absent, so a one-chapter book costs nothing extra.
+    let r = call("check", r#"{"text":"She opened the door."}"#);
+    assert!(!r.contains("EVERY chapter") && !r.contains("Passages from other chapters"));
+    // The summarizer task exists and asks for continuity notes.
+    let r = call("summarize", r#"{"title":"The Letter","text":"Tobias hides the letter under the stairs."}"#);
+    assert!(r.contains("The Letter") && r.contains("Tobias hides"), "summarize prompt incomplete");
+}

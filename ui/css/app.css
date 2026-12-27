@@ -715,3 +715,23 @@ html[data-motion="off"] .cast-card, html[data-motion="off"] .pola, html[data-mot
 .cp-main { align-items: flex-start; } .cp-id { text-align: left; align-items: flex-start; } .cp-id h1, .cp-id > .ed { text-align: left; width: 100%; }
 .cp-photo { width: 128px; }
 @media (min-width: 900px) { .cp-hero, .cp-tabs, .cp-pane { width: min(100%, 880px); margin-left: auto; margin-right: auto; } .cp-hero { padding-left: 24px; padding-right: 24px; } .cast-view .scroll > * { width: min(100%, 1040px); margin-left: auto; margin-right: auto; } }
+.mem-bar { height: 8px; border-radius: 4px; background: var(--c-high); overflow: hidden; } .mem-bar i { display: block; height: 100%; width: 0; border-radius: 4px; background: var(--primary); transition: width .7s var(--ease); }
+
+/* ---- Updates ---- */
+.update-banner { display: flex; align-items: center; gap: 12px; width: calc(100% - 32px); margin: 0 16px 12px; padding: 12px 14px; text-align: left; border-radius: var(--r-l); background: var(--primary-c); color: var(--on-primary-c); animation: upd-in .5s cubic-bezier(.2,.9,.3,1.2) both; }
+.update-banner .lead { opacity: .7; }
+.upd-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--c-high); flex: none; }
+.upd-ic svg { width: 22px; height: 22px; }
+.upd-ic.new { background: var(--primary); color: var(--on-primary); position: relative; }
+.upd-ic.new::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--primary); opacity: 0; animation: upd-ping 2.4s ease-out infinite; }
+.upd-hero { display: flex; align-items: center; gap: 14px; }
+.upd-bar { height: 6px; border-radius: 3px; background: var(--c-high); overflow: hidden; }
+.upd-bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--primary); transition: width .25s ease; }
+.upd-bar.indet i { animation: upd-slide 1.1s ease-in-out infinite; }
+.upd-notes { max-height: 200px; overflow: auto; white-space: pre-wrap; padding: 10px 12px; border-radius: 12px; background: var(--c-high); }
+@keyframes upd-in { from { opacity: 0; transform: translateY(-8px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes upd-ping { 0% { opacity: .6; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.5); } }
+@keyframes upd-slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .update-banner, .upd-ic.new::after, .upd-bar.indet i { animation: none; } }
+.upd-ic svg, .update-banner .lead svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.update-banner .lead svg { width: 20px; height: 20px; display: block; }

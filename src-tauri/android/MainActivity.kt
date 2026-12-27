@@ -1,6 +1,13 @@
 package app.hypen.writer
 
 import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
@@ -30,6 +37,8 @@ import java.io.File
  * 3. Back button: asks the page to close the top-most sheet or go back one screen (window.__hypenBack).
  *    Only when the page has nothing to go back to does a second press within 2 seconds exit.
  * 4. window.HyPenNative.saveFile(name, mime, base64) writes into Downloads/HyPen.
+ * 5. window.HyPenNative.installApk(url, token) downloads an update (reporting window.__updateProgress / __updateDone)
+ *    and opens Android's installer. The build workflow adds the install permission and a FileProvider to the manifest.
  */
 class MainActivity : TauriActivity() {
 
@@ -37,6 +46,7 @@ class MainActivity : TauriActivity() {
     private var lastBackAt = 0L
     private var lastKb = -1
     private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
+    private var pendingApk: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,6 +98,87 @@ class MainActivity : TauriActivity() {
 
     private fun exitApp() { finish() }
 
+    private fun js(code: String) { runOnUiThread { web?.evaluateJavascript(code, null) } }
+
+    /** Back from the "install unknown apps" screen: carry on with the update that was waiting. */
+    override fun onResume() {
+        super.onResume()
+        val f = pendingApk ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+            pendingApk = null
+            installFile(f)
+        }
+    }
+
+    private fun installFile(f: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingApk = f
+            runOnUiThread {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            js("window.__updateDone && window.__updateDone('permission', '')")
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.updates", f)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        runOnUiThread { startActivity(intent) }
+        js("window.__updateDone && window.__updateDone('installing', '')")
+    }
+
+    /** Download with manual redirects: GitHub sends the file from another host, which must not get the token. */
+    private fun downloadAndInstall(url: String, token: String) {
+        try {
+            var target = url
+            var hops = 0
+            var conn: HttpURLConnection
+            while (true) {
+                conn = URL(target).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 20000
+                conn.readTimeout = 30000
+                conn.setRequestProperty("User-Agent", "HyPen")
+                conn.setRequestProperty("Accept", "application/octet-stream")
+                if (token.isNotEmpty() && URL(target).host == "api.github.com") conn.setRequestProperty("Authorization", "Bearer $token")
+                val code = conn.responseCode
+                if (code in 301..308 && hops < 6) {
+                    val next = conn.getHeaderField("Location") ?: throw Exception("The redirect had no address")
+                    target = URL(URL(target), next).toString()
+                    conn.disconnect()
+                    hops++
+                    continue
+                }
+                break
+            }
+            if (conn.responseCode !in 200..299) throw Exception("GitHub answered ${conn.responseCode}" + if (conn.responseCode == 404) " (private repository? add a token in Settings)" else "")
+            val total = conn.contentLengthLong
+            val dir = File(cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+            val file = File(dir, "HyPen-update.apk")
+            conn.inputStream.use { input ->
+                file.outputStream().use { out ->
+                    val buf = ByteArray(65536)
+                    var done = 0L
+                    var last = -1
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        if (total > 0) {
+                            val pct = (done * 100 / total).toInt()
+                            if (pct != last) { last = pct; js("window.__updateProgress && window.__updateProgress($pct)") }
+                        }
+                    }
+                }
+            }
+            if (file.length() < 1_000_000) throw Exception("The download looks incomplete")
+            installFile(file)
+        } catch (e: Exception) {
+            js("window.__updateDone && window.__updateDone('error', " + JSONObject.quote(e.message ?: e.javaClass.simpleName) + ")")
+        }
+    }
+
     override fun onDestroy() {
         layoutListener?.let { window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(it) }
         super.onDestroy()
@@ -138,6 +229,12 @@ class MainActivity : TauriActivity() {
             } catch (e: Exception) {
                 "error: " + (e.message ?: e.javaClass.simpleName)
             }
+        }
+
+        @JavascriptInterface
+        fun installApk(url: String, token: String): String {
+            Thread { downloadAndInstall(url, token) }.start()
+            return "started"
         }
 
         @JavascriptInterface
