@@ -486,3 +486,61 @@ fn whole_book_memory_reaches_the_model() {
     let r = call("summarize", r#"{"title":"The Letter","text":"Tobias hides the letter under the stairs."}"#);
     assert!(r.contains("The Letter") && r.contains("Tobias hides"), "summarize prompt incomplete");
 }
+
+#[test]
+fn phrase_autocorrect_fixes_real_word_mixups() {
+    use hypen_core::format::{live_fix, Opts};
+    use std::collections::HashSet;
+    let o = Opts::default();
+    let none = HashSet::new();
+    let apply = |text: &str| -> String {
+        // Type the text one character at a time, applying every live edit, like the editor does.
+        let mut out = String::new();
+        for ch in text.chars() {
+            out.push(ch);
+            if let Some(e) = live_fix(&out, &o, &none) {
+                let u: Vec<u16> = out.encode_utf16().collect();
+                let mut s = String::from_utf16(&u[..e.from]).unwrap();
+                s.push_str(&e.text);
+                s.push_str(&String::from_utf16(&u[e.to..]).unwrap());
+                out = s;
+            }
+        }
+        out
+    };
+    assert_eq!(apply("He should of left "), "He should have left ");
+    assert_eq!(apply("I could of won, and you would of lost "), "I could have won, and you would have lost ");
+    assert_eq!(apply("Its a long road. "), "It’s a long road. ");
+    assert_eq!(apply("Your welcome to stay "), "You’re welcome to stay ");
+    assert_eq!(apply("Your going to love it "), "You’re going to love it ");
+    assert_eq!(apply("She was better then him "), "She was better than him ");
+    assert_eq!(apply("It was more then enough "), "It was more than enough ");
+    assert_eq!(apply("Their is a door "), "There is a door ");
+    assert_eq!(apply("There was to much noise "), "There was too much noise ");
+    assert_eq!(apply("Lets go. "), "Let’s go. ");
+    assert_eq!(apply("Okay, lets try again "), "Okay, let’s try again ");
+    // Valid uses stay untouched.
+    assert_eq!(apply("She lets go of the rope "), "She lets go of the rope ");
+    assert_eq!(apply("Its only purpose was to hide "), "Its only purpose was to hide ");
+    assert_eq!(apply("The dog wagged its tail "), "The dog wagged its tail ");
+    assert_eq!(apply("Your being here matters "), "Your being here matters ");
+    assert_eq!(apply("Then she left, and then he did "), "Then she left, and then he did ");
+    // Dialect in dialogue is left to the writer.
+    assert_eq!(apply("\"I'm gonna go, kinda soon\" "), "“I’m gonna go, kinda soon” ");
+    // New typo table entries.
+    assert_eq!(apply("I definatly recomend it "), "I definitely recommend it ");
+}
+
+#[test]
+fn author_voice_and_facts_reach_the_model() {
+    let cfg = r#"{"provider":"openai","key":"k","model":"m","base_url":"http://x/v1"}"#;
+    let call = |task: &str, payload: &str| api::call("ai_request", &format!(r#"{{"cfg":{cfg},"task":"{task}","payload":{payload}}}"#));
+    let r = call("ghost", r#"{"before":"She opened the door.","voice":"Measured from the manuscript: sentences average 6 words.\nA sample of how the author writes: \"Rain fell.\""}"#);
+    assert!(r.contains("The author's voice") && r.contains("sentences average 6 words"), "voice block missing");
+    let r = call("ghost", r#"{"before":"She opened the door."}"#);
+    assert!(!r.contains("The author's voice"));
+    let r = call("summarize", r#"{"title":"One","text":"Mara found the key."}"#);
+    assert!(r.contains("Facts:"), "summaries must end with a Facts line");
+    let r = call("check", r#"{"text":"x","earlier":"y"}"#);
+    assert!(r.contains("word for word"), "findings must quote real text");
+}

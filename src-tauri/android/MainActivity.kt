@@ -10,14 +10,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.View
-import android.view.ViewTreeObserver
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.Toast
@@ -32,8 +30,8 @@ import java.io.File
  *
  * 1. Edge to edge, but the page is padded by the status bar, navigation bar and display cutout,
  *    and the bars are tinted to match the app (window.HyPenNative.setBars).
- * 2. Tells the page how tall the on-screen keyboard is (window.__setNativeKb), because Android WebView
- *    does not always resize for it. The page lifts its sheets and composer above it.
+ * 2. The keyboard (IME) is part of the window insets, so the web view shrinks above it. The height is also sent
+ *    to the page (window.__setNativeKb) as a fallback.
  * 3. Back button: asks the page to close the top-most sheet or go back one screen (window.__hypenBack).
  *    Only when the page has nothing to go back to does a second press within 2 seconds exit.
  * 4. window.HyPenNative.saveFile(name, mime, base64) writes into Downloads/HyPen.
@@ -45,7 +43,6 @@ class MainActivity : TauriActivity() {
     private var web: WebView? = null
     private var lastBackAt = 0L
     private var lastKb = -1
-    private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private var pendingApk: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,30 +51,22 @@ class MainActivity : TauriActivity() {
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         applyBars(if (night) Color.BLACK else Color.WHITE, !night)
 
+        // One source of truth: window insets. The padding includes the on-screen keyboard (IME), so the web view
+        // itself shrinks above it and the page's own layout (sheets, chat composer) fits without any guessing.
+        // The keyboard height is also sent to the page as a fallback for devices that report it late.
         val content = findViewById<View>(android.R.id.content)
         ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(b.left, b.top, b.right, b.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
-
-        // Keyboard height = how much of the web view the visible window frame cuts off at the bottom.
-        val decor = window.decorView
-        layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
-            val w = web ?: return@OnGlobalLayoutListener
-            val frame = Rect()
-            decor.getWindowVisibleDisplayFrame(frame)
-            val loc = IntArray(2)
-            w.getLocationOnScreen(loc)
-            val overlapPx = (loc[1] + w.height) - frame.bottom
-            val kbPx = if (overlapPx > decor.height * 0.12) overlapPx else 0
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(b.left, b.top, b.right, maxOf(b.bottom, ime.bottom))
+            val kbPx = if (insets.isVisible(WindowInsetsCompat.Type.ime())) maxOf(0, ime.bottom - b.bottom) else 0
             if (kbPx != lastKb) {
                 lastKb = kbPx
                 val css = Math.round(kbPx / resources.displayMetrics.density)
-                w.evaluateJavascript("window.__setNativeKb && window.__setNativeKb($css)", null)
+                web?.evaluateJavascript("window.__setNativeKb && window.__setNativeKb($css)", null)
             }
+            WindowInsetsCompat.CONSUMED
         }
-        decor.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -180,7 +169,6 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onDestroy() {
-        layoutListener?.let { window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(it) }
         super.onDestroy()
     }
 

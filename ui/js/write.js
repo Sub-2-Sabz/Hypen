@@ -3,9 +3,11 @@ import { core } from './bridge.js';
 import { Editor, buildMap, offsetOf } from './editor.js';
 const buildText = (n) => buildMap(n).text;
 import { h, ic, icon, iconBtn, btn, sheet, menu, toast, field, input, textarea, seg, fmt, bars, confirmSheet, debounce } from './lib.js';
-import { S, countWords, on, emit, touch, chapter, addChapter, moveChapter, deleteChapter, bookWords, logWords, snapshot, knownWords, saveSettings, writtenToday } from './state.js';
+import { S, countWords, on, emit, touch, chapter, addChapter, moveChapter, deleteChapter, bookWords, logWords, snapshot, knownWords, saveSettings, saveStats, writtenToday } from './state.js';
 import { stripMarks, hasMarks, marksToHtml } from './thoughts.js';
 import { refreshMemorySoon } from './bookmem.js';
+import { turnPage, celebrate } from './motion.js';
+import { cleanContinuation } from './aiguard.js';
 import { suggestMode, ghostLength, delayFor, firstWord, suggestSheet, QUIET_WORDS } from './suggest.js';
 import { aiReady, ask, findings, setFindings, localContinuity, storyCheck, allFindings, onFindings } from './ai.js';
 import { createChat } from './chat.js';
@@ -46,7 +48,7 @@ export function createWrite(go) {
   let loaded = null; // id of the chapter the editor currently holds
   function load(id) {
     refreshMemorySoon(2500);
-    flush();
+    const was = loaded; flush();
     stopSync();
     S.chapterId = id;
     loaded = id;
@@ -55,6 +57,7 @@ export function createWrite(go) {
     ed.setHtml(c.html);
     for (const m of String(c.html).matchAll(/face="([^"]+)"/g)) ensureFont(m[1]);
     desk.scrollTop = 0;
+    if (was && was !== id) { const ch = S.book.chapters; turnPage(desk, ch.findIndex(x => x.id === id) > ch.findIndex(x => x.id === was) ? 'next' : 'prev'); }
     state.options = [];
     renderAll();
   }
@@ -68,9 +71,17 @@ export function createWrite(go) {
     c.text = ed.text();
     c.words = countWords(c.text);
     logWords();
+    goalCheck();
     const b = S.book;
     if (!b.versions[0] || Date.now() - b.versions[0].at > 30 * 60e3) snapshot(b, 'Auto save'); else touch();
     renderBar();
+  }
+  /** Once a day, when today's words reach the daily goal, celebrate. */
+  function goalCheck() {
+    const goal = S.settings.dailyGoal || 0, day = new Date().toISOString().slice(0, 10);
+    if (!goal || S.stats.goalDay === day) return;
+    let today = 0; for (const b of S.books) { const e = b.log?.[day]; if (e) today += Math.max(0, e.end - e.start); }
+    if (today >= goal) { S.stats.goalDay = day; saveStats(); toast(`Daily goal reached: ${fmt(today)} words`); celebrate(innerWidth / 2, innerHeight * .35); }
   }
   ed.addEventListener('change', (ev) => {
     save(); state.options = []; state.ghost = ''; sugSeq++; checkDirty = true; autoFixSoon(ev.detail);
@@ -260,18 +271,22 @@ export function createWrite(go) {
   }
 
   // ---- chapters -----------------------------------------------------------------------
+  const snippetOf = (c) => { const t = String(c.text || '').replace(/\s+/g, ' ').trim(); return t ? t.slice(0, 80) + (t.length > 80 ? '…' : '') : 'Empty so far'; };
   function chapterList(afterPick) {
-    const wrap = h('div', { class: 'list' });
+    const wrap = h('div', { class: 'toc' });
     const draw = () => {
-      wrap.replaceChildren(...S.book.chapters.map((c, i) => h('div', { class: `li ${c.id === S.chapterId ? 'sel' : ''}`, style: { padding: '4px 4px 4px 16px' } },
-        h('button', { class: 'grow sl', style: { textAlign: 'left', padding: '8px 0', minHeight: '48px' }, onClick: () => { load(c.id); afterPick?.(); } }, c.title || 'Untitled chapter', h('div', { class: 'sub' }, `${fmt(c.words)} words`)),
+      wrap.replaceChildren(...S.book.chapters.map((c, i) => h('div', { class: `toc-row ${c.id === S.chapterId ? 'sel' : ''}`, style: { '--n': i } },
+        h('button', { class: 'toc-main sl', 'aria-current': c.id === S.chapterId ? 'true' : null, onClick: () => { load(c.id); afterPick?.(); } },
+          h('span', { class: 'toc-num' }, String(i + 1).padStart(2, '0')),
+          h('span', { class: 'toc-body' }, h('b', {}, c.title || 'Untitled chapter'), h('span', { class: 'toc-snip' }, snippetOf(c))),
+          h('span', { class: 'toc-words' }, fmt(c.words), h('small', {}, c.words === 1 ? 'word' : 'words'))),
         iconBtn('more', 'Chapter options', () => menu([
           { icon: 'edit', label: 'Rename', onSelect: () => renameSheet(c, draw) },
           { icon: 'up2', label: 'Move up', onSelect: () => { moveChapter(S.book, c.id, -1); draw(); } },
           { icon: 'down2', label: 'Move down', onSelect: () => { moveChapter(S.book, c.id, 1); draw(); } },
           S.book.chapters.length > 1 && { icon: 'trash', label: 'Delete chapter', danger: true, onSelect: async () => { if (await confirmSheet('Delete this chapter?', `“${c.title}” and its ${fmt(c.words)} words will be removed.`)) { const was = S.chapterId === c.id; deleteChapter(S.book, c.id); if (was) load(S.chapterId); draw(); renderSide(); } } },
         ], c.title)))));
-      wrap.append(h('div', { style: { padding: '8px 16px' } }, btn('New chapter', () => { flush(); const c = addChapter(S.book, '', S.chapterId); load(c.id); afterPick?.(); }, 'tonal', 'add')));
+      wrap.append(h('div', { class: 'toc-new' }, btn('New chapter', () => { flush(); const c = addChapter(S.book, '', S.chapterId); load(c.id); afterPick?.(); }, 'tonal', 'add')));
     };
     draw();
     return wrap;
@@ -377,7 +392,7 @@ export function createWrite(go) {
     try {
       const r = await ask('ghost', { before: ed.markedBeforeCaret(3000), length: ghostLength(), avoid });
       if (stale()) return;
-      let t = String(r.text || '').replace(/^["“]+|["”]+$/g, '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, 420);
+      let t = cleanContinuation(r.text, ctxText).slice(0, 420);
       if (!t) { if (force) toast('Nothing came back. Try again.'); return; }
       if (/\s$/.test(ctxText)) t = t.replace(/^\s+/, ''); else if (!/^[.,;:!?…)”’—-]/.test(t)) t = ' ' + t;
       if (ed.setGhost(t)) state.ghost = t;

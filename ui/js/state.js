@@ -8,6 +8,7 @@ export const DEFAULTS = {
   autocorrect: { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, grammar: true, aggressive: false },
   spell: true, style: true,
   ai: { preset: '', provider: 'openai', key: '', model: '', base_url: '', live: true, check: true, ghost: true, autofix: true, delay: 1500, fetched: {}, edit: 'ask' },
+  recap: { seen: 0 },
   update: { repo: '', token: '', auto: true, last: 0 },
   persona: { name: '', about: '', tone: 'balanced', length: 'normal', initiative: 'ask', dialect: 'auto', rating: 'any', notes: '' },
   home: { hideTips: false },

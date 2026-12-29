@@ -209,6 +209,62 @@ fn fix_word(word: &str, prefix: &str, o: &Opts, extra: &HashSet<String>, boundar
     w
 }
 
+
+/// Two-word mistakes that spell-checkers miss because every word is real: (first, second) -> (first, second).
+const PHRASES: &[(&str, &str, &str, &str)] = &[
+    ("should", "of", "should", "have"), ("could", "of", "could", "have"), ("would", "of", "would", "have"), ("must", "of", "must", "have"), ("might", "of", "might", "have"),
+    ("your", "welcome", "you're", "welcome"), ("to", "much", "too", "much"), ("to", "many", "too", "many"),
+    ("their", "is", "there", "is"), ("their", "are", "there", "are"), ("their", "was", "there", "was"), ("their", "were", "there", "were"),
+    ("its", "a", "it's", "a"), ("its", "an", "it's", "an"), ("its", "not", "it's", "not"), ("its", "been", "it's", "been"), ("its", "going", "it's", "going"),
+    ("its", "just", "it's", "just"), ("its", "so", "it's", "so"), ("its", "too", "it's", "too"), ("its", "all", "it's", "all"),
+    ("its", "always", "it's", "always"), ("its", "never", "it's", "never"), ("its", "also", "it's", "also"),
+    ("your", "going", "you're", "going"), ("your", "not", "you're", "not"),
+    ("your", "always", "you're", "always"), ("your", "never", "you're", "never"), ("your", "so", "you're", "so"),
+    ("your", "a", "you're", "a"), ("your", "an", "you're", "an"), ("your", "the", "you're", "the"), ("your", "still", "you're", "still"),
+    ("lets", "go", "let's", "go"), ("lets", "see", "let's", "see"), ("lets", "try", "let's", "try"), ("lets", "get", "let's", "get"), ("lets", "do", "let's", "do"),
+    ("lets", "be", "let's", "be"), ("lets", "not", "let's", "not"), ("lets", "just", "let's", "just"), ("lets", "start", "let's", "start"), ("lets", "talk", "let's", "talk"),
+    ("who's", "book", "whose", "book"), ("who's", "car", "whose", "car"), ("who's", "house", "whose", "house"), ("who's", "idea", "whose", "idea"), ("who's", "turn", "whose", "turn"),
+    ("less", "then", "less", "than"), ("more", "then", "more", "than"), ("better", "then", "better", "than"), ("worse", "then", "worse", "than"), ("rather", "then", "rather", "than"),
+    ("bigger", "then", "bigger", "than"), ("smaller", "then", "smaller", "than"), ("faster", "then", "faster", "than"), ("slower", "then", "slower", "than"), ("higher", "then", "higher", "than"),
+    ("lower", "then", "lower", "than"), ("larger", "then", "larger", "than"), ("older", "then", "older", "than"), ("younger", "then", "younger", "than"), ("stronger", "then", "stronger", "than"),
+    ("greater", "then", "greater", "than"), ("taller", "then", "taller", "than"), ("longer", "then", "longer", "than"), ("shorter", "then", "shorter", "than"), ("harder", "then", "harder", "than"),
+    ("easier", "then", "easier", "than"), ("darker", "then", "darker", "than"), ("brighter", "then", "brighter", "than"), ("louder", "then", "louder", "than"), ("colder", "then", "colder", "than"),
+    ("other", "then", "other", "than"),
+    ("each", "others", "each", "other's"), ("loose", "my", "lose", "my"), ("loose", "your", "lose", "your"), ("loose", "his", "lose", "his"), ("loose", "her", "lose", "her"),
+    ("loose", "their", "lose", "their"), ("loose", "track", "lose", "track"), ("loose", "sight", "lose", "sight"),
+];
+
+/// True when the text before a word ends a clause, so a bare "lets" there is a contraction missing its apostrophe.
+fn starts_clause(before: &str) -> bool {
+    let t = before.trim_end();
+    if t.is_empty() || t.ends_with(['.', '!', '?', ':', ';', ',', '"', '“', '—', '\n']) {
+        return true;
+    }
+    matches!(t.rsplit(char::is_whitespace).next().unwrap_or("").to_lowercase().as_str(), "and" | "but" | "so" | "then" | "ok" | "okay" | "well" | "now" | "hey" | "yeah" | "oh")
+}
+
+/// Replace the two words ending at the word just typed when they match a known mix-up.
+/// Returns (byte offset in `prefix` where the first word starts, replacement for both words).
+fn phrase_fix(prefix: &str, word: &str, smart: bool) -> Option<(usize, String)> {
+    let before = prefix.strip_suffix(' ')?;
+    if before.ends_with(' ') {
+        return None;
+    }
+    let start = before.rfind(|c: char| c.is_whitespace()).map(|i| i + 1).unwrap_or(0);
+    let prev = &before[start..];
+    let prev_clean = prev.trim_matches(|c: char| !(c.is_alphabetic() || c == '\'' || c == '’'));
+    if prev_clean.len() != prev.len() || prev.is_empty() {
+        return None; // punctuation or a quote hugs the word: leave it alone
+    }
+    let (lp, lw) = (prev.replace('’', "'").to_lowercase(), word.to_lowercase());
+    if lp == "lets" && !starts_clause(&prefix[..start]) {
+        return None; // "she lets go" is fine; "lets go" opening a clause means "let's go"
+    }
+    let &(_, _, np, nw) = PHRASES.iter().find(|(a, b, np, nw)| *a == lp && *b == lw && (np != a || nw != b))?;
+    let fix = |new: &str| if smart { new.replace('\'', "’") } else { new.to_string() };
+    Some((start, format!("{} {}", apply_case(prev, &fix(np)), apply_case(word, &fix(nw)))))
+}
+
 /// Called after each typed character with the text up to the caret.
 pub fn live_fix(before: &str, o: &Opts, extra: &HashSet<String>) -> Option<Edit> {
     let last = before.chars().last()?;
@@ -260,6 +316,9 @@ pub fn live_fix(before: &str, o: &Opts, extra: &HashSet<String>) -> Option<Edit>
         }
         if let Some((st, en, new)) = article_fix(&prefix, &word) {
             return Some(Edit { from: u16len(&prefix[..st]), to: u16len(&prefix[..en]), text: new });
+        }
+        if let Some((st, text)) = phrase_fix(&prefix, &word, o.smart_quotes) {
+            return Some(Edit { from: u16len(&prefix[..st]), to: hl, text });
         }
     }
     None

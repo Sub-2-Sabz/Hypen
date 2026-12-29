@@ -14,8 +14,9 @@ import { wordsView } from './words.js';
 import { statsView } from './stats.js';
 import { castView } from './characters.js';
 import { startUpdateChecks } from './updater.js';
+import { startRecapPrompt, openRecap } from './recap.js';
 import { applyLook, initHaptics } from './theme.js';
-import { initMotion, setDirection } from './motion.js';
+import { initMotion, setDirection, initDock } from './motion.js';
 import { popBack } from './back.js';
 import { loadCustomFonts, ensureFont, isGoogle } from './fonts.js';
 
@@ -67,12 +68,13 @@ function render() {
   if ((S.book?.id || null) !== builtFor) build();
   const view = views[S.view] ? S.view : 'library';
   const inBook = !!S.book && !GLOBAL.has(view);
-  const navBtn = ([v, label, ico]) => h('button', { 'aria-current': S.view === v ? 'page' : null, onClick: () => go(v), disabled: !S.book && !GLOBAL.has(v) }, h('span', { class: 'pill', html: icon(ico) }), label);
+  const navBtn = ([v, label, ico]) => h('button', { 'aria-current': S.view === v ? 'page' : null, onClick: () => go(v), disabled: !S.book && !GLOBAL.has(v) }, h('span', { class: 'pill', html: icon(ico) }), h('span', { class: 'lbl' }, label));
   const railItems = [['library', 'Library', 'library'], ['brainstorm', 'Brainstorm', 'brain'], ['words', 'Words', 'dict'], ['stats', 'Stats', 'stats'], ...(S.book ? NAV : []), ['settings', 'Settings', 'settings']];
   const rail = h('nav', { class: 'rail', 'aria-label': 'Main' }, h('img', { class: 'logo', src: 'logo.svg', alt: 'HyPen' }), railItems.map(navBtn));
   const main = h('main', { class: 'main' }, views[view].el, inBook ? h('nav', { class: 'nav', 'aria-label': 'Sections' }, NAV.map(navBtn)) : null);
   app.replaceChildren(h('div', { class: 'shell' }, rail, main));
   views[view].show();
+  initDock(app.querySelector('.nav'));
   if (view === 'write') requestAnimationFrame(() => views.write.editor.scanNow());
 }
 
@@ -115,7 +117,7 @@ on('settings', applyTheme);
   S.view = 'library';
   render();
   if (S.books.length === 1 && new URLSearchParams(location.search).has('open')) { openBook(S.books[0].id); go('write'); }
-  window.__hypen = { S, go, openBook, get views() { return views; } };
+  window.__hypen = { S, go, openBook, openRecap, get views() { return views; } };
   if (S.book) localContinuity();
-  startUpdateChecks();
+  startUpdateChecks(); startRecapPrompt();
 })();

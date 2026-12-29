@@ -1,4 +1,6 @@
 // Client side of the AI assistant: calls the provider and keeps findings.
+import { voiceBlock } from './voice.js';
+import { verifyFindings, cleanContinuation } from './aiguard.js';
 import { core, httpPost } from './bridge.js';
 import { S, bus, emit, bibleText, outlineText, trackAi } from './state.js';
 import { bookContext, personaText, chapterMarked } from './aictx.js';
@@ -11,6 +13,7 @@ export const aiReady = () => {
 };
 
 /** Which calls see the whole book, and how much of it. */
+const VOICE_KINDS = new Set(['ghost', 'suggest', 'fix', 'rewrite', 'charchat']);
 const MEMORY_KINDS = { ghost: 'live', suggest: 'live', fix: 'live', rewrite: 'live', charchat: 'live', visualize: 'live', check: 'full', chat: 'full' };
 
 export async function ask(task, payload) {
@@ -20,6 +23,7 @@ export async function ask(task, payload) {
   try { ctx = lib ? { persona: personaText(), edit_mode: cfg.edit || 'off' } : await bookContext(); } catch { ctx = {}; }
   const kind = MEMORY_KINDS[task];
   if (kind && !lib) { try { Object.assign(ctx, memoryFor(kind, `${payload.messages?.at(-1)?.content || ''}\n${payload.before || payload.text || payload.selection || ''}`)); } catch { /* memory is a bonus */ } }
+  if (VOICE_KINDS.has(task) && !lib && S.book) { try { const v = voiceBlock(S.book.chapters.map(c => chapterMarked(c)).join('\n\n')); if (v) ctx.voice = v; } catch { /* the voice sample is a bonus */ } }
   const req = await core('ai_request', { cfg, task, payload: { ...ctx, ...payload, bible: lib ? '' : bibleText(), outline: lib ? '' : outlineText() } });
   const res = await httpPost(req.url, req.headers, req.body);
   try {
@@ -55,7 +59,9 @@ export async function storyCheck({ live = false } = {}) {
   const before = curText.slice(0, curText.length - text.length).slice(-3000);
   const prev = b.chapters.slice(0, i).map(c => `[${c.title}] ${chapterMarked(c).slice(-1200)}`).join('\n').slice(-6000);
   const r = await ask('check', { text, earlier: `${prev}\n${before}`.trim() });
-  const list = r.findings.map(f => ({ ...f, quote: stripMarks(f.quote || ''), src: 'ai', chapter: i }));
+  // Keep only warnings that quote real text from this chapter or the earlier text the AI was shown.
+  const real = verifyFindings(r.findings, stripMarks(text), stripMarks(`${prev}\n${before}`));
+  const list = real.map(f => ({ ...f, quote: stripMarks(f.quote || ''), src: 'ai', chapter: i }));
   setFindings('ai', list);
   return list;
 }

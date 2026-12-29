@@ -1,6 +1,7 @@
 // Library: the home screen. A "continue writing" card, today's progress, quick tools and the shelf of books.
 import { updateBanner } from './updater.js';
-import { h, ic, icon, iconBtn, btn, sheet, menu, field, input, toast, fmt, confirmSheet } from './lib.js';
+import { recapBanner } from './recap.js';
+import { h, ic, icon, iconBtn, btn, riseWords, sheet, menu, field, input, toast, fmt, confirmSheet } from './lib.js';
 import { S, on, newBook, openBook, removeBook, bookWords, touch, saveSettings, writtenToday } from './state.js';
 import { bookDetailsSheet, statusLabel } from './bookmeta.js';
 import { importSheet } from './import.js';
@@ -71,16 +72,19 @@ export function libraryView(go) {
   const coverEl = (b, cls = '') => h('button', { class: `cover sl ${b.cover ? 'has-img' : ''} ${cls}`, 'aria-label': `Open ${b.title}`, style: b.cover ? { backgroundImage: `url(${b.cover})` } : null, onClick: () => open(b) },
     b.cover ? null : [h('span', { class: 'ink' }, h('i'), h('i'), h('i')), h('b', {}, b.title)]);
 
+  /** The cover story: the book you were writing, full width, with today's progress. */
   function continueCard(b, st) {
     const goal = S.settings.dailyGoal || 500, ch = b.chapters[b.chapters.length - 1];
-    return h('section', { class: 'continue', style: { '--i': 0 } },
-      coverEl(b, 'mini'),
-      h('div', { class: 'grow stack', style: { gap: '4px', minWidth: 0 } },
-        h('div', { class: 't-label muted' }, 'Continue writing'),
-        h('div', { class: 't-title-l clamp1' }, b.title),
-        h('div', { class: 't-small muted clamp1' }, `${ch ? ch.title : 'No chapters yet'} · ${fmt(bookWords(b))} words`),
-        h('div', { class: 'row', style: { marginTop: '8px' } }, btn('Write', () => open(b), '', 'write'), btn('Brainstorm', () => { S.brainstorm.focus = b.id; go('brainstorm'); }, 'tonal', 'brain'))),
-      ring(st.today / goal, fmt(st.today), `of ${fmt(goal)}`));
+    const pct = Math.min(100, Math.round(bookWords(b) / Math.max(1, b.plan?.goal?.total || 80000) * 100));
+    return h('section', { class: `story ${b.cover ? 'has-img' : ''}`, style: { '--i': 0 } },
+      h('div', { class: 'story-bg', 'data-initial': (b.title.trim()[0] || 'H').toUpperCase(), style: b.cover ? { backgroundImage: `url(${b.cover})` } : null }),
+      h('div', { class: 'story-shade' }),
+      h('div', { class: 'story-body' },
+        h('p', { class: 'kicker' }, 'Continue writing'),
+        h('h2', { class: 'story-title' }, riseWords(b.title, 2)),
+        h('p', { class: 'story-meta' }, `${ch ? ch.title : 'No chapters yet'} · ${fmt(bookWords(b))} words · ${pct}% of your goal`),
+        h('div', { class: 'story-row' }, btn('Write', () => open(b), '', 'write'), btn('Brainstorm', () => { S.brainstorm.focus = b.id; go('brainstorm'); }, 'tonal', 'brain'), ring(st.today / goal, fmt(st.today), `of ${fmt(goal)}`, 64))),
+      h('span', { class: 'story-prog', 'aria-hidden': 'true' }, h('i', { style: { width: pct + '%' } })));
   }
 
   const tool = (i, ico, title, sub, fn) => h('button', { class: 'tool sl', style: { '--i': i }, onClick: fn }, h('span', { class: 'tool-ico', html: icon(ico) }), h('b', {}, title), h('span', {}, sub));
@@ -90,10 +94,11 @@ export function libraryView(go) {
     const name = S.settings.persona?.name || S.settings.author;
     const latest = [...books].sort((a, b) => b.updated - a.updated)[0];
     root.replaceChildren(
-      h('div', { class: 'appbar' }, h('img', { src: 'logo.svg', alt: '', style: { width: '36px', height: '36px', borderRadius: '8px', margin: '0 8px 0 12px' } }), h('div', { class: 'title' }, 'HyPen'),
+      h('div', { class: 'appbar mast' }, h('img', { class: 'mast-logo', src: 'logo.svg', alt: '' }), h('div', { class: 'title wordmark' }, 'HyPen', h('small', {}, new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))),
         iconBtn('upload', 'Import a novel', () => importSheet({ go, onDone: draw })), iconBtn('settings', 'Settings', () => go('settings'))),
       h('div', { class: 'scroll' },
-        h('div', { class: 'hero' }, h('div', { class: 't-small muted' }, name ? `${greeting()}, ${name}` : greeting()), h('h1', { class: 't-display' }, books.length ? 'Your books' : 'Your first book starts here')),
+        h('div', { class: 'hero' }, h('p', { class: 'kicker' }, name ? `${greeting()}, ${name}` : greeting()), h('h1', { class: 't-display headline' }, riseWords(books.length ? 'Your books' : 'Your first book starts here'))),
+        recapBanner(),
         updateBanner(),
         books.length ? [
           continueCard(latest, st),

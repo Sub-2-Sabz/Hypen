@@ -154,3 +154,6 @@ export const switchRow = (label, sub, checked, onChange) => h('label', { class: 
   h('span', { class: 'grow' }, label, sub && h('div', { class: 'sub' }, sub)),
   h('input', { class: 'switch', type: 'checkbox', checked, onChange: e => onChange(e.target.checked) }));
 export const bars = () => h('span', { class: 'bars', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'));
+
+/** Words that rise into place one after another. `base` delays the whole line (in word steps). */
+export const riseWords = (text, base = 0) => h('span', { class: 'rise-line' }, String(text).split(' ').flatMap((w, i) => [h('span', { class: 'rise-w', style: { '--i': base + i } }, h('i', {}, w)), ' ']));

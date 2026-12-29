@@ -64,7 +64,6 @@ shoudl should
 woudl would
 coudl could
 aswell as well
-incase in case
 infront in front
 eachother each other
 ofcourse of course
@@ -488,9 +487,128 @@ wasnt' wasn't
 isnt' isn't
 nad and
 cant can't
-wont won't
 wether whether
 calender calendar
-sargent sergeant
 hwy why
 shes she's
+abbout about
+abouut about
+absolutly absolutely
+abvove above
+accidently accidentally
+alledge allege
+allthough although
+alwasy always
+anually annually
+arguements arguments
+calandar calendar
+changeing changing
+cheif chief
+choosen chosen
+commitee committee
+consciouss conscious
+disapoint disappoint
+dissappointed disappointed
+easilly easily
+equiptment equipment
+exilerate exhilarate
+extreamly extremely
+facinating fascinating
+firey fiery
+forseeable foreseeable
+freinds friends
+frequant frequent
+fullfill fulfill
+generaly generally
+geniune genuine
+girlfreind girlfriend
+greatful grateful
+guarentee guarantee
+harased harassed
+heigth height
+heroe hero
+hipocrite hypocrite
+hygene hygiene
+idenity identity
+imediate immediate
+indepedent independent
+intresting interesting
+irrelevent irrelevant
+jewelery jewelry
+judgement judgment
+knowlegde knowledge
+labratory laboratory
+lazer laser
+mischevious mischievous
+negociate negotiate
+occurr occur
+orginal original
+paralel parallel
+particulary particularly
+peices pieces
+playwrite playwright
+potatos potatoes
+practicly practically
+professer professor
+rember remember
+roomate roommate
+sacrilegous sacrilegious
+safty safety
+sentances sentences
+shedule schedule
+similiar similar
+stregth strength
+succesfully successfully
+supposably supposedly
+surprize surprise
+tomatos tomatoes
+tranquilty tranquility
+truley truly
+twelth twelfth
+underate underrate
+vaccum vacuum
+wellcome welcome
+whith with
+withdrawl withdrawal
+woulnd would
+infact in fact
+atleast at least
+everytime every time
+inbetween in between
+alittle a little
+afterall after all
+thankyou thank you
+becuz because
+bcause because
+reallyy really
+verry very
+whta what
+sould should
+shoud should
+beleif belief
+bretheren brethren
+mabye maybe
+maybee maybe
+alwys always
+somthin something
+somewere somewhere
+sometims sometimes
+somtimes sometimes
+anyting anything
+everthing everything
+evrything everything
+eveything everything
+nothng nothing
+thoght thought
+thougt thought
+throught thought
+thorugh through
+throuhg through
+tought thought
+wnated wanted
+wated wanted
+wherre where
+wiull will
+wil will
+woud would
+younge young

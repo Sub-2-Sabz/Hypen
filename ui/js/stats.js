@@ -1,6 +1,8 @@
 // Stats: what you wrote, where you asked the AI for help, and how your writing habits look.
 // Pure DOM/CSS charts in the theme colour. Data comes from each book's daily log and S.stats.
-import { h, ic, iconBtn, seg, fmt, today } from './lib.js';
+import { openRecap } from './recap.js';
+import { recapWindow } from './recapcore.js';
+import { h, ic, icon, iconBtn, seg, fmt, today } from './lib.js';
 import { S, bookWords } from './state.js';
 
 const DAY = 864e5;
@@ -173,8 +175,16 @@ export function statsView(go) {
     root.replaceChildren(
       h('div', { class: 'appbar' }, iconBtn('back', 'Back', () => go('library')), h('div', { class: 'title' }, 'Stats', h('small', {}, 'Your writing and your AI help'))),
       h('div', { class: 'scroll' }, h('div', { class: 'st-wrap' },
+        hasAny ? recapEntry() : null,
         hasAny ? h('div', { class: 'st-range' }, seg([[7, '7 days'], [30, '30 days'], ['all', 'All time']], range, (v) => { range = v; draw(); })) : null, body)));
   }
   return { el: root, show: draw };
 }
 const TASKS = { chat: 'Side chat', brainstorm: 'Brainstormer', rewrite: 'Rewrite', words: 'Word help', details: 'Book details', visualize: 'Character sheets', likeness: 'Lookalikes', charchat: 'Character chat', cast: 'Finding characters', ghost: 'Ghost text', suggest: 'Idea chips', check: 'Story checks', fix: 'Auto-fix' };
+
+/** Entry to the story of the year, with the year that is currently available. */
+function recapEntry() {
+  const w = recapWindow(new Date());
+  return h('button', { class: 'recap-entry sl', onClick: () => openRecap(w.latest) },
+    h('span', { class: 'rb-year' }, String(w.latest)), h('span', { class: 'grow' }, h('b', {}, 'Recap'), h('div', { class: 't-small' }, w.open ? 'Your year of writing is ready.' : `Your ${w.latest} in review.`)), h('span', { class: 'lead', html: icon('chev') }));
+}

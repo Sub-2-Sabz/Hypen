@@ -40,6 +40,14 @@ PDF export is Latin-only. `.doc` is RTF content. No cloud sync or comments yet.
 - **Export** is in the library menu, the editor's More menu and the Publish tab.
 - Android: back button steps back through sheets and screens (press twice on the library to exit), the keyboard lifts sheets, and the system bars match the theme.
 
+## Added in 1.2
+- **Recap (HyPen Wrapped).** From 15 December to 31 January a banner on the home screen opens a swipeable story of your writing year: words, best day and streak, a day-by-day grid, your writing hours, most-written book, AI use, lead character and a read of your writing voice. It opens once on its own from the home screen, stays in Stats all year, and can be saved as a picture.
+- **New look.** An editorial layout: big serif headlines, a cover-story home, a bento tools grid, a floating dock with a sliding highlight, chapters as a table of contents with a snippet of each, text-on-page chat, and the logo's cut corner as the recurring shape.
+- **Motion.** Words rise into place, screens wipe in, sheets spring up and their rows stagger, the page turns when you change chapter, covers drift as you scroll, the AI "writes" lines while it thinks, and reaching your daily goal sets off a burst of shards.
+- **Keyboard on Android.** The keyboard is now part of the window insets, so chats and sheets resize above it and the message box stays visible.
+- **Better autocorrect.** About 120 more misspellings and a new two-word layer for mix-ups spell-checkers miss: should of, its a, your going, more then, their is, to much, lets go (only where it means let's). Dialect like gonna stays untouched.
+- **Better AI.** It now sees each chapter's established facts (names, injuries, who knows what), matches your measured voice and a sample of your prose, cleans up its own output (no markdown, no echoed words), and plot-hole warnings are shown only if they quote real text from your book.
+
 ## Added in 1.0
 - **Whole-book AI memory.** The AI keeps a short summary of every chapter and pulls relevant passages from earlier ones, so it knows your whole story, not only the open chapter. Settings → Book memory.
 - **Characters are easier to find.** Home → Characters, the book menu, the editor's ⋮ menu and the Cast tab.

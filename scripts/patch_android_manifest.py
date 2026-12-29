@@ -23,11 +23,15 @@ if "REQUEST_INSTALL_PACKAGES" not in text:
 if ".updates" not in text:
     assert "</application>" in text, "no </application> tag in the manifest"
     text = text.replace("</application>", PROVIDER + "</application>", 1)
+# The keyboard must shrink the window (or deliver insets) so chat boxes stay visible above it.
+import re
+if "windowSoftInputMode" not in text:
+    text = re.sub(r"(<activity\b)", r'\1 android:windowSoftInputMode="adjustResize"', text, count=1)
 manifest.write_text(text)
 
 xml = root / "res" / "xml"
 xml.mkdir(parents=True, exist_ok=True)
 (xml / "hypen_update_paths.xml").write_text(
     '<?xml version="1.0" encoding="utf-8"?>\n<paths>\n    <cache-path name="updates" path="updates/" />\n</paths>\n')
-assert "REQUEST_INSTALL_PACKAGES" in manifest.read_text() and ".updates" in manifest.read_text()
+assert "REQUEST_INSTALL_PACKAGES" in manifest.read_text() and ".updates" in manifest.read_text() and "adjustResize" in manifest.read_text()
 print("patched", manifest)
