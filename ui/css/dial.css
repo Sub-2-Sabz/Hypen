@@ -1,0 +1,24 @@
+/* Floating tools on the home screen: a round button that opens a short column of labelled buttons. */
+.dial { position: absolute; right: 16px; bottom: calc(16px + var(--safe-b)); z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; }
+.dial.above { bottom: calc(16px + 56px + 12px + var(--safe-b)); }
+.dial > * { pointer-events: auto; }
+.dial-scrim { position: fixed; inset: 0; background: var(--scrim); opacity: 0; visibility: hidden; transition: opacity .2s var(--ease), visibility 0s .2s; z-index: -1; }
+.dial.open .dial-scrim { opacity: .55; visibility: visible; transition-delay: 0s; }
+.dial-toggle { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--c-highest); color: var(--on); box-shadow: 0 1px 6px rgba(0,0,0,.22), inset 0 0 0 1px var(--outline-var); transition: background-color .2s, color .2s, transform .2s var(--ease); }
+.dial-toggle svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linejoin: round; transition: transform .25s var(--ease); }
+.dial.open .dial-toggle { background: var(--primary); color: var(--on-primary); }
+.dial.open .dial-toggle svg { transform: rotate(45deg); }
+.dial-list { display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 10px; visibility: hidden; transition: visibility 0s .2s; }
+.dial.open .dial-list { visibility: visible; transition-delay: 0s; }
+.dial-item { display: flex; align-items: center; gap: 10px; opacity: 0; transform: translateY(8px); transition: opacity .18s var(--ease), transform .2s var(--ease); transition-delay: 0s; }
+.dial.open .dial-item { opacity: 1; transform: none; transition-delay: calc(var(--i) * 18ms); }
+.dial-label { background: var(--c-highest); color: var(--on); padding: 7px 12px; border-radius: 8px; font: 600 13px/1 var(--sans); box-shadow: 0 1px 6px rgba(0,0,0,.2); white-space: nowrap; }
+.dial-btn { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--c-high); color: var(--on); box-shadow: 0 1px 6px rgba(0,0,0,.22), inset 0 0 0 1px var(--outline-var); transition: background-color .15s, transform .15s var(--ease); }
+.dial-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.dial-item:active .dial-btn { transform: scale(.94); }
+.dial-item:focus-visible .dial-btn, .dial-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+@media (hover: hover) { .dial-item:hover .dial-btn { background: var(--c-highest); } }
+@media (min-width: 840px) { .dial { right: 24px; bottom: 24px; } .dial.above { bottom: calc(24px + 56px + 12px); } }
+html[data-motion="off"] .dial *, html[data-motion="reduced"] .dial * { transition-duration: .01s !important; transition-delay: 0s !important; }
+/* Leave room so the last shelf row is never hidden behind the buttons */
+.library .scroll { padding-bottom: 150px; }

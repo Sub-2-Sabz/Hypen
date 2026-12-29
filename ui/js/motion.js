@@ -1,6 +1,7 @@
 // Motion that answers what you do: ripples on touch, app bars that lift when content scrolls under them,
 // a floating button that shrinks while you scroll down, and the direction of screen changes.
 const off = () => document.documentElement.dataset.motion === 'off';
+const lively = () => document.documentElement.dataset.motion === 'full';
 
 /** Screens slide in from the side you are heading to. Lower rank means closer to the library. */
 const RANK = { library: 0, brainstorm: 1, words: 1, stats: 1, settings: 1, write: 2, plan: 3, cast: 4, assistant: 5, publish: 6 };
@@ -70,7 +71,7 @@ export function keepFocusVisible() {
 
 /** A burst of cut-corner shards, like the logo's corner breaking off. Used when the daily goal is reached. */
 export function celebrate(x = innerWidth / 2, y = innerHeight / 2) {
-  if (off()) return;
+  if (!lively()) return; // the shard burst is a Lively-only treat
   const layer = document.createElement('div');
   layer.setAttribute('aria-hidden', 'true');
   layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:300;overflow:hidden';

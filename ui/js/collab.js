@@ -5,7 +5,7 @@ import { emit } from './state.js';
 
 const COLORS = ['#d9480f', '#1c7ed6', '#2f9e44', '#9c36b5', '#c2255c', '#e67700'];
 let live = null;
-export const syncInfo = () => live && { room: live.room, url: live.url, peers: live.peers, status: live.status, error: live.error };
+export const syncInfo = () => live && { room: live.room, url: live.url, peers: live.peers, status: live.status, error: live.error, mode: live.mode, hub: live.hub };
 
 const sig = (ps) => ps.map(p => p.id + '\u0001' + p.h).join('\u0002');
 
@@ -21,31 +21,38 @@ export async function startHosting(port = 7878) {
 
 export function stopSync() {
   if (!live) return;
-  clearInterval(live.timer);
-  live.flags?.remove();
-  fetch(live.url + '/rpc', { method: 'POST', body: JSON.stringify({ op: 'leave', room: live.room, client: live.client }) }).catch(() => {});
+  const s = live;
+  clearInterval(s.timer);
+  s.flags?.remove();
   live = null;
+  // Say goodbye, then drop any direct connections.
+  Promise.resolve(s.send({ op: 'leave' })).catch(() => {}).finally(() => { try { s.onStop?.(); } catch {} });
   emit('sync');
 }
 
 /** Join (or create) a room for this editor. `host` seeds the room with the local text. */
-export async function startSync({ url, room, name, editor, page, host, title }) {
+export async function startSync({ url, transport, room, name, editor, page, host, title, hub, onStop }) {
   stopSync();
   const client = uid();
   const color = COLORS[Math.abs([...client].reduce((a, c) => a * 31 + c.charCodeAt(0), 7)) % COLORS.length];
-  const base = url.replace(/\/+$/, '');
+  const base = url ? url.replace(/\/+$/, '') : '';
   const meta = new Map();
-  const s = live = { room, url: base, client, peers: [], status: 'connecting', version: 0, lastSynced: [], flags: h('div', { class: 'flags' }) };
+  const s = live = { room, url: base, client, peers: [], status: 'connecting', version: 0, lastSynced: [], flags: h('div', { class: 'flags' }), mode: transport ? (hub ? 'p2p-host' : 'p2p-guest') : 'relay', hub, onStop, send: null };
   page.append(s.flags);
 
   const stamp = (p) => { const m = meta.get(p.id); if (m && m.h === p.h) return m.ts; const ts = Date.now(); meta.set(p.id, { h: p.h, ts }); return ts; };
   const wire = (ps) => ps.map(p => ({ id: p.id, h: p.h, ts: stamp(p), by: client }));
-  const rpc = async (body) => {
-    const res = await fetch(base + '/rpc', { method: 'POST', body: JSON.stringify({ room, client, name, color, ...body }) });
-    const j = await res.json();
-    if (!j.ok) throw new Error(j.error || 'Sync failed');
+  // One way in and out: a relay server over HTTP, the local relay, or a direct link to the host.
+  const send = async (body) => {
+    const msg = { room, client, name, color, ...body };
+    let j;
+    if (transport) j = await transport.send(msg);
+    else { const res = await fetch(base + '/rpc', { method: 'POST', body: JSON.stringify(msg) }); j = await res.json(); }
+    if (!j || !j.ok) throw new Error(j?.error || 'Sync failed');
     return j;
   };
+  const rpc = send;
+  s.send = send;
   const cursor = () => {
     const off = editor.hasSelection() ? editor.caretOffset() : null;
     const sel = getSelection();

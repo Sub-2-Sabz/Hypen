@@ -1,4 +1,5 @@
 // App shell: theme, navigation, and wiring of the views.
+import { startWhatsNew } from './changelog.js';
 import { h, icon, toast } from './lib.js';
 import { S, on, loadAll, openBook } from './state.js';
 import { libraryView } from './library.js';
@@ -119,5 +120,5 @@ on('settings', applyTheme);
   if (S.books.length === 1 && new URLSearchParams(location.search).has('open')) { openBook(S.books[0].id); go('write'); }
   window.__hypen = { S, go, openBook, openRecap, get views() { return views; } };
   if (S.book) localContinuity();
-  startUpdateChecks(); startRecapPrompt();
+  startUpdateChecks(); startRecapPrompt(); startWhatsNew();
 })();

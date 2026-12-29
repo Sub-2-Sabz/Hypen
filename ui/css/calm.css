@@ -1,0 +1,55 @@
+/* Gentle motion (the default). Everything still moves, but softly: short fades and small slides,
+   no springs, wipes, tilts or scroll-driven effects. "Lively" (data-motion="full") keeps the original
+   animations; "Minimal" and "Off" are handled in app.css. */
+html[data-motion="gentle"] { --glide: cubic-bezier(.3, 0, .2, 1); --spring: cubic-bezier(.3, 0, .2, 1); }
+
+/* Screens: a soft fade with a tiny lift */
+html[data-motion="gentle"] .main > .view { animation: g-view .22s var(--glide) both; clip-path: none; }
+html[data-motion="gentle"][data-dir="back"] .main > .view { animation-name: g-view; }
+@keyframes g-view { from { opacity: 0; transform: translateY(6px); } }
+
+/* Chapter change: fade, no 3D turn */
+html[data-motion="gentle"] .desk[data-turn] .page { animation: g-fade .25s var(--glide) both; transform: none; }
+@keyframes g-fade { from { opacity: 0; } }
+
+/* Home and lists: short, quiet entrances */
+html[data-motion="gentle"] .continue, html[data-motion="gentle"] .stat-pill, html[data-motion="gentle"] .book,
+html[data-motion="gentle"] .story { animation: g-rise .3s var(--glide) both; animation-delay: calc(var(--i, 0) * 28ms); clip-path: none; }
+@keyframes g-rise { from { opacity: 0; transform: translateY(6px); } }
+html[data-motion="gentle"] .story-bg { animation: none; }
+
+/* Headline words fade in together instead of rising one by one */
+html[data-motion="gentle"] .rise-line .rise-w > i { animation: g-fade .4s var(--glide) both; animation-delay: calc(var(--w, 0) * 20ms); transform: none; }
+
+/* No scroll-driven parallax or fading hero */
+html[data-motion="gentle"] .library .scroll > .hero, html[data-motion="gentle"] .library .story-bg { animation: none; }
+html[data-motion="gentle"] .book { animation-timeline: auto; }
+
+/* Sheets and dialogs: slide up a little, settle without bouncing */
+html[data-motion="gentle"] .sheet { animation: g-sheet .26s var(--glide) both; }
+@keyframes g-sheet { from { transform: translateY(24px); opacity: 0; } }
+@media (min-width: 840px) { html[data-motion="gentle"] .sheet { animation: g-pop .2s var(--glide) both; } }
+@keyframes g-pop { from { opacity: 0; transform: translate(-50%, -49%); } }
+html[data-motion="gentle"] .sheet > *, html[data-motion="gentle"] .sheet .li { animation: none; }
+html[data-motion="gentle"] .scrim { animation-duration: .2s; }
+
+/* Chat, cast and character cards: fade in */
+html[data-motion="gentle"] .cc .msg.fresh .bubble, html[data-motion="gentle"] .msg.fresh { animation: g-rise .25s var(--glide) both; }
+html[data-motion="gentle"] .cast-card, html[data-motion="gentle"] .pola, html[data-motion="gentle"] .ref-card,
+html[data-motion="gentle"] .ce-stack i, html[data-motion="gentle"] .ce-art i { animation: g-fade .3s var(--glide) both; animation-delay: calc(var(--i, 0) * 30ms); }
+html[data-motion="gentle"] .cp-bg { animation: none; }
+
+/* Presses are felt, not shown off */
+html[data-motion="gentle"] .sl:active, html[data-motion="gentle"] .chip:active, html[data-motion="gentle"] .fab:active,
+html[data-motion="gentle"] .cover:active, html[data-motion="gentle"] .dial-btn:active { transform: scale(.985); }
+@media (hover: hover) { html[data-motion="gentle"] .cover:hover { transform: none; } }
+
+/* Dock: the highlight slides, nothing else bounces */
+html[data-motion="gentle"] .nav { animation: g-fade .3s var(--glide) both; }
+html[data-motion="gentle"] .nav button.active .pill svg { animation: none; }
+
+/* The AI thinking lines move slower */
+html[data-motion="gentle"] .typing-msg .dots i { animation-duration: 2.4s; }
+
+/* Toasts */
+html[data-motion="gentle"] .snack { animation: g-rise .22s var(--glide) both; }

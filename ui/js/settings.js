@@ -1,12 +1,16 @@
 // Settings: appearance, autocorrect, AI, dictionary.
 import { suggestPanel } from './suggest.js';
-import { themeSheet, themeName } from './theme.js';
+import { themePanel, themeName } from './theme.js';
 import { ask } from './ai.js';
 import { h, ic, icon, iconBtn, btn, sheet, toast, field, input, textarea, select, seg, switchRow, fmt } from './lib.js';
 import { TONES, LENGTHS, INITIATIVE, EDIT_MODES } from './aictx.js';
 import { S, saveSettings } from './state.js';
 import { PRESETS, presetOf, applyPreset, listModels } from './providers.js';
-import { typographySheet } from './typography.js';
+import { typographyPanel } from './typography.js';
+import { pushBack } from './back.js';
+import { whatsNewSheet } from './changelog.js';
+import { saveFile, pickFile } from './bridge.js';
+import { kvAll, kvSet } from './store.js';
 import { stack } from './fonts.js';
 
 import { upd, repoOf, latest, checkForUpdate, updateSheet, updateLabel, cleanRepo } from './updater.js';
@@ -45,22 +49,38 @@ function memoryCard() {
       btn('Refresh now', async () => { if (!S.book) return; toast('Reading every chapter…'); const n = await refreshMemory({ force: true, onProgress: paint }); paint(); toast(n ? `Summarised ${n} chapter${n === 1 ? '' : 's'}.` : 'Nothing to summarise yet.'); }, 'tonal', 'refresh')));
 }
 
+
+/** A short line under each section on the Settings home. */
+const dot = (s) => s.filter(Boolean).join(' · ');
+
 export function settingsView(back) {
-  const root = h('div', { class: 'view' });
+  const root = h('div', { class: 'view settings' });
+  let page = null;            // id of the open section, or null for the list
+  let unback = null;
   const set = (path, v) => { const k = path.split('.'); let o = S.settings; while (k.length > 1) o = o[k.shift()]; o[k[0]] = v; saveSettings(); };
-  function draw() {
-    const s = S.settings, a = s.autocorrect, ai = s.ai;
-    const preset = presetOf(ai);
+  const L = () => {
+    const s = S.settings, a = s.autocorrect, ai = s.ai, preset = presetOf(ai);
     const models = [...new Set([ai.model, ...(ai.fetched?.[preset] || []), ...PRESETS[preset].models].filter(Boolean))];
     const sw = (label, sub, path, val) => switchRow(label, sub, val, v => set(path, v));
-    root.replaceChildren(
-      h('div', { class: 'appbar' }, iconBtn('back', 'Back', back), h('div', { class: 'title' }, 'Settings')),
-      h('div', { class: 'scroll' }, h('div', { class: 'wide', style: { paddingBottom: '64px' } },
-        h('div', { class: 'sect' }, 'Appearance'),
-        h('div', { style: { padding: '0 16px' } }, seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], s.theme, v => set('theme', v))),
-        h('button', { class: 'li sl', onClick: () => themeSheet(draw) }, h('span', { class: 'theme-dot' }), h('span', { class: 'grow' }, 'Themes and style', h('div', { class: 'sub' }, `${themeName()} · corners, fonts, animations`)), ic('chev')),
+    return { s, a, ai, preset, models, sw };
+  };
+  const pad = (...kids) => h('div', { style: { padding: '0 16px' }, class: 'stack' }, ...kids);
+  const note = (t) => h('p', { class: 't-small muted' }, t);
+
+  /* ---------- sections ---------- */
+  const SECTIONS = [
+    { id: 'look', title: 'Appearance', ico: 'palette', kw: 'theme colour color accent dark light mode corners cut font headings density spacing dock navigation labels shelf contrast bold animation motion haptics layout home recap',
+      sub: () => dot([themeName(), `${S.settings.font || 'Book serif'}`]),
+      render: () => { const { s } = L(); return [
+        h('div', { style: { padding: '0 16px' } }, themePanel(() => {})),
+        h('div', { class: 'sect' }, 'Page'),
         switchRow('White paper in dark mode', 'Like the logo: a bright page on black', s.paper === 'white', v => set('paper', v ? 'white' : 'match')),
-        h('button', { class: 'li sl', onClick: typographySheet }, h('span', { class: 'grow' }, 'Page and text', h('div', { class: 'sub', style: { fontFamily: stack(s.font) } }, `${s.font || 'Book serif'} · ${s.fontSize}px · font, spacing, page colour`)), ic('chev')),
+        h('div', { class: 'sect' }, 'Text on the page'),
+        h('div', { style: { padding: '0 16px' } }, typographyPanel())]; } },
+
+    { id: 'write', title: 'Writing', ico: 'write', kw: 'autocorrect quotes dashes capitalize typos spacing grammar spelling style hints focus typewriter goal daily underline',
+      sub: () => { const a = S.settings.autocorrect; return dot([a.typos && 'Autocorrect on', `Goal ${fmt(S.settings.dailyGoal || 0)} words`]); },
+      render: () => { const { s, a, sw } = L(); return [
         h('div', { class: 'sect' }, 'Autocorrect and format'),
         sw('Smart quotes', '“curly” quotes and apostrophes as you type', 'autocorrect.smart_quotes', a.smart_quotes),
         sw('Dashes and ellipses', '-- becomes —, ... becomes …', 'autocorrect.dashes', a.dashes),
@@ -71,7 +91,16 @@ export function settingsView(back) {
         sw('Aggressive spelling fixes', 'Also correct near-misses when there is one clear answer. May touch invented words.', 'autocorrect.aggressive', a.aggressive),
         sw('Underline misspellings', null, 'spell', s.spell),
         sw('Style hints', 'Repeated words, filler, long sentences, dialogue tags', 'style', s.style),
-        h('div', { class: 'sect' }, 'AI assistant'),
+        h('div', { class: 'sect' }, 'Focus'),
+        pad(note('Soften everything except the paragraph you are in.'), seg([['off', 'Off'], ['paragraph', 'Paragraph']], s.focus || 'off', v => { set('focus', v); }),),
+        switchRow('Typewriter scrolling', 'Keep the line you are writing near the middle of the screen', !!s.typewriter, v => set('typewriter', v)),
+        h('div', { class: 'sect' }, 'Goals'),
+        pad(field('Daily goal (words)', input({ type: 'number', inputmode: 'numeric', min: 0, step: 50, value: s.dailyGoal || 0, onChange: e => set('dailyGoal', Math.max(0, parseInt(e.target.value, 10) || 0)) })))]; } },
+
+    { id: 'ai', title: 'AI assistant', ico: 'ai', kw: 'provider model key gemini openai anthropic claude ollama suggestions suggest memory story checks autofix edit permission',
+      sub: () => { const { ai, preset } = L(); return dot([PRESETS[preset].label, ai.model]); },
+      render: () => { const { s, a, ai, preset, models, sw } = L(); return [
+        h('div', { class: 'sect' }, 'Connection'),
         h('div', { style: { padding: '0 16px' } },
           h('p', { class: 't-small muted' }, 'Bring your own key. It is stored only on this device and sent only to the provider you choose. Your text is sent to that provider to get suggestions.'),
           field('Provider', select(Object.entries(PRESETS).map(([k, p]) => [k, p.label]), preset, v => { applyPreset(ai, v); saveSettings(); draw(); })),
@@ -90,8 +119,11 @@ export function settingsView(back) {
         h('div', { style: { padding: '0 16px' } }, h('p', { class: 't-small muted', style: { marginBottom: '10px' } }, 'Whether the chat and the Brainstormer may change your chapters, details and books. Every change is saved to Version history first.'),
           seg(EDIT_MODES, ai.edit || 'off', v => set('ai.edit', v))),
         h('div', { class: 'sect' }, 'Book memory'),
-        memoryCard(),
-        h('div', { class: 'sect' }, 'You and your AI'),
+        memoryCard()]; } },
+
+    { id: 'you', title: 'You and your AI', ico: 'people', kw: 'persona name tone length dialect spelling instructions pen name author profile',
+      sub: () => dot([S.settings.persona.name || S.settings.author || 'Tell the AI about you']),
+      render: () => { const { s } = L(); return [
         h('div', { style: { padding: '0 16px' }, class: 'stack' },
           h('p', { class: 't-small muted' }, 'The AI reads this in every chat and suggestion, so it works the way you do.'),
           field('Your name', input({ value: s.persona.name, placeholder: 'What should it call you?', onChange: e => set('persona.name', e.target.value.trim()) })),
@@ -103,12 +135,101 @@ export function settingsView(back) {
           field('Content', select([['any', 'No preference'], ['clean', 'Keep it clean'], ['mature', 'Mature themes are fine']], s.persona.rating, v => set('persona.rating', v))),
           field('Standing instructions', textarea({ rows: 3, value: s.persona.notes, placeholder: 'e.g. Never use the word “suddenly”. Keep dialogue punchy.', onChange: e => set('persona.notes', e.target.value.trim()) }))),
         h('div', { class: 'sect' }, 'Profile'),
-        h('div', { style: { padding: '0 16px' } }, field('Pen name', input({ value: s.author, placeholder: 'Used for new books', onChange: e => set('author', e.target.value.trim()) }))),
-        h('div', { class: 'sect' }, `Dictionary (${fmt(s.dict.length)} words)`),
-        h('div', { class: 'row wrap', style: { padding: '0 16px' } }, s.dict.length ? s.dict.slice(0, 60).map(w => h('button', { class: 'chip sl', 'aria-label': `Remove ${w}`, onClick: () => { s.dict.splice(s.dict.indexOf(w), 1); saveSettings(); draw(); } }, w, ic('close'))) : h('p', { class: 't-small muted' }, 'Words you add while writing appear here. Character and place names are added automatically.')),
-        h('div', { class: 'sect' }, 'About and updates'),
+        h('div', { style: { padding: '0 16px' } }, field('Pen name', input({ value: s.author, placeholder: 'Used for new books', onChange: e => set('author', e.target.value.trim()) }))),]; } },
+
+    { id: 'cowrite', title: 'Co-writing', ico: 'link', kw: 'collaborate sync friends invite code p2p peer relay server stun turn network name',
+      sub: () => { const i = (S.settings.p2p?.mode) || 'default'; return i === 'lan' ? 'Same network only' : i === 'custom' ? 'Custom servers' : 'Direct links, no server'; },
+      render: () => { const { s } = L(); const p2p = (s.p2p ||= { mode: 'default', ice: '' });
+        const setIce = (mode, text) => { p2p.mode = mode; p2p.ice = mode === 'lan' ? 'none' : mode === 'custom' ? (text ?? p2p.ice) : ''; saveSettings(); draw(); };
+        return [
+        pad(note('Co-writing connects devices directly, so nothing is stored on a server. Invite a friend from a chapter’s ⋯ menu → Co-write.'),
+          field('Your name in a shared chapter', input({ value: s.collabName || '', placeholder: 'Shown next to your cursor', onChange: e => set('collabName', e.target.value.trim()) })),
+          field('Default relay server (optional)', input({ value: s.relayUrl || '', placeholder: 'https://relay.example.com', inputmode: 'url', autocapitalize: 'off', onChange: e => set('relayUrl', e.target.value.trim()) }))),
+        h('div', { class: 'sect' }, 'Connection helpers'),
+        pad(note('Two devices behind home routers need a little help finding each other. The default uses free public helpers from Google and Cloudflare. They only see network addresses, never your text, which travels straight between devices.'),
+          seg([['default', 'Default'], ['lan', 'Same network'], ['custom', 'Custom']], p2p.mode || 'default', v => setIce(v)),
+          (p2p.mode === 'custom') && field('Your own servers (one per line)', textarea({ rows: 4, value: p2p.ice === 'none' ? '' : p2p.ice, placeholder: 'stun:stun.example.com:3478\nturn:turn.example.com:3478 user password', autocapitalize: 'off', spellcheck: 'false', onChange: e => setIce('custom', e.target.value) })),
+          note('Some mobile networks block direct links. If a friend cannot connect, try Wi-Fi or add a TURN server above.'))]; } },
+
+    { id: 'dict', title: 'Dictionary', ico: 'dict', kw: 'words custom dictionary spelling ignore',
+      sub: () => `${fmt(S.settings.dict.length)} words you added`,
+      render: () => { const { s } = L(); return [
+        h('div', { class: 'sect' }, `Your words (${fmt(s.dict.length)})`),
+        h('div', { class: 'row wrap', style: { padding: '0 16px' } }, s.dict.length ? s.dict.slice(0, 60).map(w => h('button', { class: 'chip sl', 'aria-label': `Remove ${w}`, onClick: () => { s.dict.splice(s.dict.indexOf(w), 1); saveSettings(); draw(); } }, w, ic('close'))) : h('p', { class: 't-small muted' }, 'Words you add while writing appear here. Character and place names are added automatically.')),]; } },
+
+    { id: 'data', title: 'Backup and data', ico: 'download', kw: 'backup restore export import data storage json save copy move device',
+      sub: () => 'Back up or move your books',
+      render: () => [pad(
+        note('A backup holds every book, chapter, character and setting in one file. Your API key and update token are left out.'),
+        btn('Back up everything', backupAll, '', 'download'),
+        btn('Restore from a backup', restoreSheet, 'outlined', 'upload'),
+        h('div', { class: 't-small muted', id: 'storage-est' }, ''))] },
+
+    { id: 'about', title: 'Updates and about', ico: 'refresh', kw: 'update version changelog whats new release github token about licence',
+      sub: () => `Version ${VERSION}`,
+      render: () => [
         updateCard(set),
-        h('div', { style: { padding: '0 16px 24px' }, class: 't-small muted' }, 'Your books stay on this device.'))));
+        h('button', { class: 'li sl', onClick: () => whatsNewSheet() }, h('span', { class: 'grow' }, 'What’s new', h('div', { class: 'sub' }, `See everything in ${VERSION}`)), ic('chev')),
+        h('div', { style: { padding: '8px 16px 24px' }, class: 't-small muted' }, 'Your books stay on this device. HyPen is built with Rust.')] },
+  ];
+
+  /* ---------- backup ---------- */
+  async function backupAll() {
+    try {
+      const books = await kvAll('book:');
+      const settings = JSON.parse(JSON.stringify(S.settings));
+      if (settings.ai) settings.ai.key = ''; if (settings.update) settings.update.token = '';
+      const file = { app: 'HyPen', format: 1, version: VERSION, at: new Date().toISOString(), settings, books };
+      const day = new Date().toISOString().slice(0, 10);
+      const r = await saveFile(`HyPen backup ${day}.json`, 'application/json', new TextEncoder().encode(JSON.stringify(file)));
+      toast(r?.where ? `Saved to ${r.where}.` : `Backed up ${books.length} ${books.length === 1 ? 'book' : 'books'}.`);
+    } catch (e) { toast('Backup failed: ' + (e.message || e)); }
   }
-  return { el: root, show: draw };
+  async function restoreSheet() {
+    const f = await pickFile('.json,application/json');
+    if (!f) return;
+    let data;
+    try { data = JSON.parse(await f.text()); if (data.app !== 'HyPen' || !Array.isArray(data.books)) throw 0; }
+    catch { return toast('That is not a HyPen backup file.'); }
+    const n = data.books.length;
+    const withSettings = h('input', { type: 'checkbox', checked: true });
+    sheet({ title: 'Restore this backup?',
+      body: h('div', { class: 'stack' }, h('p', {}, `${n} ${n === 1 ? 'book' : 'books'} from ${String(data.at || '').slice(0, 10) || 'an earlier backup'}.`),
+        h('p', { class: 't-small muted' }, 'Books with the same name on this device are replaced by the backup’s copy. Other books stay.'),
+        h('label', { class: 'row' }, withSettings, h('span', {}, 'Also restore settings (your API key stays as it is)'))),
+      actions: (close) => [btn('Cancel', close, 'text'), btn('Restore', async () => {
+        try {
+          for (const b of data.books) if (b?.id) await kvSet('book:' + b.id, b);
+          if (withSettings.checked && data.settings) { const keep = { key: S.settings.ai?.key, token: S.settings.update?.token }; Object.assign(S.settings, data.settings); if (S.settings.ai) S.settings.ai.key = keep.key || ''; if (S.settings.update) S.settings.update.token = keep.token || ''; await saveSettings(); }
+          toast('Restored. Reloading…'); setTimeout(() => location.reload(), 600);
+        } catch (e) { toast('Restore failed: ' + (e.message || e)); }
+      })] });
+  }
+
+  /* ---------- screens ---------- */
+  const open = (id) => { page = id; if (!unback) unback = pushBack(() => close()); draw(); root.querySelector('.scroll')?.scrollTo(0, 0); };
+  function close() { page = null; if (unback) { const u = unback; unback = null; u(); } draw(); }
+  const goBack = () => { if (page) close(); else back(); };
+  let query = '';
+
+  function list() {
+    const q = query.trim().toLowerCase();
+    const shown = SECTIONS.filter(x => !q || (x.title + ' ' + x.kw).toLowerCase().includes(q));
+    return [
+      h('div', { class: 'set-search' }, ic('search'), input({ type: 'search', placeholder: 'Search settings', value: query, 'aria-label': 'Search settings', autocapitalize: 'off',
+        onInput: (e) => { query = e.target.value; const l = root.querySelector('.set-list'); l.replaceChildren(l.firstElementChild, ...list().slice(1)); } })),
+      ...(shown.length ? shown.map((x, i) => h('button', { class: 'set-row sl', style: { '--i': i }, onClick: () => open(x.id) },
+        h('span', { class: 'set-ico', html: icon(x.ico) }), h('span', { class: 'grow' }, h('b', {}, x.title), h('span', {}, x.sub())), h('span', { class: 'lead', html: icon('chev') })))
+        : [h('p', { class: 'muted', style: { padding: '24px 16px' } }, 'Nothing matches that. Try “font”, “key” or “backup”.')])];
+  }
+
+  function draw() {
+    const sec = SECTIONS.find(x => x.id === page);
+    root.replaceChildren(
+      h('div', { class: 'appbar' }, iconBtn('back', 'Back', goBack), h('div', { class: 'title' }, sec ? sec.title : 'Settings')),
+      h('div', { class: 'scroll' }, h('div', { class: 'wide', style: { paddingBottom: '64px' } },
+        sec ? h('div', { class: 'set-page' }, ...sec.render()) : h('div', { class: 'set-list' }, ...(() => { const l = list(); const first = l[0]; return [first, ...l.slice(1)]; })()))));
+    if (page === 'data') navigator.storage?.estimate?.().then(e => { const el = root.querySelector('#storage-est'); if (el && e?.usage != null) el.textContent = `HyPen is using about ${(e.usage / 1048576).toFixed(1)} MB on this device.`; }).catch(() => {});
+  }
+  return { el: root, show: () => { page = null; query = ''; if (unback) { unback(); unback = null; } draw(); } };
 }

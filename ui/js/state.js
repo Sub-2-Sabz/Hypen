@@ -12,8 +12,8 @@ export const DEFAULTS = {
   update: { repo: '', token: '', auto: true, last: 0 },
   persona: { name: '', about: '', tone: 'balanced', length: 'normal', initiative: 'ask', dialect: 'auto', rating: 'any', notes: '' },
   home: { hideTips: false },
-  look: { accent: 'mono', hue: 210, sat: 55, amoled: false, tint: true, radius: 'standard', uiFont: 'System', motion: 'full', haptics: false },
-  dict: [], author: '', dailyGoal: 500, collabName: '', relayUrl: '',
+  look: { accent: 'mono', hue: 210, sat: 55, amoled: false, tint: true, radius: 'standard', uiFont: 'System', motion: 'gentle', haptics: false },
+  dict: [], author: '', dailyGoal: 500, collabName: '', relayUrl: '', p2p: { mode: 'default', ice: '' }, focus: 'off', typewriter: false, seenVersion: '',
 };
 
 export const countWords = (t) => t.split(/[\s\u2014]+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
@@ -35,6 +35,8 @@ const merge = (base, extra) => {
 
 export async function loadAll() {
   S.settings = merge(DEFAULTS, await kvGet('settings'));
+  // 1.3: the old default ("full") felt too busy, so it becomes "gentle" once. Choosing Lively again sticks.
+  if (S.settings.look && S.settings.look.motionV !== 2) { if (S.settings.look.motion === 'full') S.settings.look.motion = 'gentle'; S.settings.look.motionV = 2; }
   S.books = (await kvAll('book:')).sort((a, b) => b.updated - a.updated);
   S.brainstorm = { messages: [], focus: null, ...(await kvGet('brainstorm') || {}) };
   S.stats = { ...freshStats(), ...(await kvGet('stats') || {}) };

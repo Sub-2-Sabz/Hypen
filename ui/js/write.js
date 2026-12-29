@@ -13,7 +13,9 @@ import { aiReady, ask, findings, setFindings, localContinuity, storyCheck, allFi
 import { createChat } from './chat.js';
 import { applyTypography, typographySheet, fontPicker } from './typography.js';
 import { ensureFont } from './fonts.js';
-import { startSync, stopSync, syncInfo, startHosting, randomRoom } from './collab.js';
+import { stopSync, syncInfo } from './collab.js';
+import { coWriteSheet } from './cowrite.js';
+import { initFocus } from './focus.js';
 import { isNative } from './bridge.js';
 import { exportSheet } from './exporter.js';
 import { wordsSheet, wordsPanel } from './words.js';
@@ -29,6 +31,7 @@ export function createWrite(go) {
   const title = h('input', { class: 'chapter-title', placeholder: 'Chapter title', 'aria-label': 'Chapter title', enterkeyhint: 'next', onInput: () => { chapter().title = title.value; touch(); renderBar(); }, onKeydown: e => { if (e.key === 'Enter') { e.preventDefault(); ed.focus(); } } });
   const page = h('div', { class: 'page' }, title, ed.body);
   const desk = h('div', { class: 'desk' }, page);
+  initFocus(ed.body, desk);
   const barEl = h('div', { class: 'appbar' });
   const findEl = h('div', { class: 'findbar hide' });
   const assistEl = h('div', { class: 'assist' });
@@ -172,7 +175,7 @@ export function createWrite(go) {
       { divider: true },
       { icon: 'wand', label: 'Auto format chapter', sub: 'Quotes, dashes, spacing, capitals', onSelect: async () => { const n = await ed.autoFormat(); toast(n ? 'Chapter formatted.' : 'Nothing to fix.'); } },
       { icon: 'ai', label: 'Check story now', sub: aiReady() ? 'Look for plot holes and contradictions' : 'Needs an AI key in Settings', onSelect: runCheck },
-      { icon: 'people', label: 'Collaborate', sub: 'Write with others live', onSelect: collabSheet },
+      { icon: 'people', label: 'Co-write', sub: 'Write with friends live, no server needed', onSelect: collabSheet },
       { icon: 'file', label: 'Version history', onSelect: historySheet },
       { icon: 'edit', label: 'Chapter notes', onSelect: notesSheet },
       { icon: 'settings', label: 'Settings', onSelect: () => go('settings') },
@@ -603,36 +606,7 @@ export function createWrite(go) {
   ed.body.addEventListener('input', () => { S.lastTyped = Date.now(); refreshMemorySoon(30000); });
 
   // ---- collaboration ---------------------------------------------------------------------------
-  function collabSheet() {
-    const info = syncInfo();
-    if (info) {
-      const link = `${info.url}  ·  code ${info.room}`;
-      const peers = h('div', { class: 'stack' }, ...(info.peers.length ? info.peers.map(p => h('span', { class: 'peer' }, h('i', { style: { background: p.color } }), p.name)) : [h('span', { class: 'muted t-small' }, 'Nobody else is here yet.')]));
-      sheet({ title: 'Collaboration', body: h('div', { class: 'stack' }, h('div', { class: 'card' }, h('div', { class: 't-label muted' }, 'Room code'), h('div', { class: 't-display', style: { fontSize: '30px', letterSpacing: '.08em' } }, info.room), h('div', { class: 't-small muted' }, info.url)), peers, info.error && h('p', { style: { color: 'var(--error)' } }, info.error)),
-        actions: (close) => [btn('Copy invite', () => { navigator.clipboard?.writeText(`Join my HyPen chapter. Server: ${info.url} Code: ${info.room}`); toast('Invite copied.'); }, 'tonal', 'copy'), btn('Stop sharing', () => { stopSync(); close(); renderBar(); toast('Stopped sharing.'); }, 'danger')] });
-      return;
-    }
-    const name = input({ value: S.settings.collabName || '', placeholder: 'Your name' });
-    const url = input({ value: S.settings.relayUrl || '', placeholder: 'https://your-relay.example.com or http://192.168.1.20:7878', inputmode: 'url', autocapitalize: 'off' });
-    const code = input({ placeholder: 'Room code', autocapitalize: 'off' });
-    const go2 = async (host) => {
-      const n = name.value.trim() || 'Writer';
-      S.settings.collabName = n; saveSettings();
-      try {
-        let u = url.value.trim(); let room = host ? randomRoom() : code.value.trim().toLowerCase();
-        if (host && !u) { if (!isNative) throw new Error('Enter the address of a relay server. Desktop builds of HyPen can host one for you.'); u = await startHosting(7878); }
-        if (!u) throw new Error('Enter the relay address first.');
-        if (!/^https?:\/\//.test(u)) u = 'http://' + u;
-        if (!host && room.length < 6) throw new Error('Room codes have at least 6 characters.');
-        S.settings.relayUrl = url.value.trim(); saveSettings();
-        flush();
-        await startSync({ url: u, room, name: n, editor: ed, page, host, title: chapter().title });
-        s.close(); renderBar(); collabSheet();
-      } catch (e) { toast(e.message); }
-    };
-    const s = sheet({ title: 'Collaborate on this chapter', body: h('div', {}, h('p', { class: 't-small muted' }, 'Everyone connects to a relay. Start one with “hypen-tools relay”, or let the desktop app host it on your network.'), field('Your name', name), field('Relay address', url), field('Room code (to join)', code)),
-      actions: () => [btn('Join', () => go2(false), 'outlined'), btn('Start new room', () => go2(true))] });
-  }
+  function collabSheet() { coWriteSheet({ ed, page, chapterTitle: () => chapter().title, flush, renderBar }); }
   on('sync', renderBar);
   document.addEventListener('hypen-sync', renderBar);
   addEventListener('hypen-sync', renderBar);

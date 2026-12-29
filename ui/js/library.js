@@ -9,6 +9,7 @@ import { exportSheet } from './exporter.js';
 import { autoFillBook } from './autofill.js';
 import { themeSheet } from './theme.js';
 import { countUp } from './stats.js';
+import { pushBack } from './back.js';
 
 const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'; };
 
@@ -87,7 +88,37 @@ export function libraryView(go) {
       h('span', { class: 'story-prog', 'aria-hidden': 'true' }, h('i', { style: { width: pct + '%' } })));
   }
 
-  const tool = (i, ico, title, sub, fn) => h('button', { class: 'tool sl', style: { '--i': i }, onClick: fn }, h('span', { class: 'tool-ico', html: icon(ico) }), h('b', {}, title), h('span', {}, sub));
+
+  /** The tools as floating buttons: one round button that opens a short column of labelled ones. */
+  let dialOpen = false;
+  function dial(books) {
+    const need = (fn) => books.length ? fn() : toast('Create a book first.');
+    const items = [
+      ['users', 'Characters', () => need(() => pickBook('Characters of which book?', b => { openBook(b.id); go('cast'); }))],
+      ['brain', 'Brainstormer', () => go('brainstorm')],
+      ['dict', 'Words', () => go('words')],
+      ['stats', 'Stats', () => go('stats')],
+      ['upload', 'Import', () => importSheet({ go, onDone: draw })],
+      ['download', 'Export', () => need(() => pickBook('Export which book?', exportSheet))],
+      ['palette', 'Themes', () => themeSheet(draw)]];
+    let unback = null;
+    const wrap = h('div', { class: `dial${books.length ? ' above' : ''}${dialOpen ? ' open' : ''}` });
+    const set = (on) => {
+      dialOpen = on; wrap.classList.toggle('open', on); toggle.setAttribute('aria-expanded', String(on));
+      toggle.setAttribute('aria-label', on ? 'Close tools' : 'Tools');
+      wrap.querySelectorAll('.dial-item').forEach(b => { b.tabIndex = on ? 0 : -1; });
+      if (on && !unback) unback = pushBack(() => set(false));
+      if (!on && unback) { const u = unback; unback = null; u(); }
+    };
+    const toggle = h('button', { class: 'dial-toggle sl', 'aria-expanded': String(dialOpen), 'aria-label': 'Tools', onClick: () => set(!dialOpen) },
+      h('span', { class: 'dial-x', html: icon('apps') }));
+    const list = h('div', { class: 'dial-list', role: 'menu' }, items.map(([ico, label, fn], i) =>
+      h('button', { class: 'dial-item', role: 'menuitem', tabindex: -1, style: { '--i': i }, onClick: () => { set(false); fn(); } },
+        h('span', { class: 'dial-label' }, label), h('span', { class: 'dial-btn', html: icon(ico) }))));
+    wrap.append(h('div', { class: 'dial-scrim', onClick: () => set(false) }), list, toggle);
+    wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { set(false); toggle.focus(); } });
+    return wrap;
+  }
 
   function draw() {
     const books = S.books, st = libraryStats();
@@ -106,15 +137,6 @@ export function libraryView(go) {
             h('div', { class: 'stat-pill', style: { '--i': 1 } }, ic('flame'), h('b', {}, String(st.streak)), h('span', {}, st.streak === 1 ? 'day streak' : 'day streak')),
             h('div', { class: 'stat-pill', style: { '--i': 2 } }, ic('book'), h('b', {}, fmt(st.total)), h('span', {}, 'words in total')),
             h('div', { class: 'stat-pill', style: { '--i': 3 } }, ic('stats'), h('b', {}, String(books.length)), h('span', {}, books.length === 1 ? 'book' : 'books')))] : null,
-        h('div', { class: 'sect-h' }, 'Tools'),
-        h('div', { class: 'tools-grid' },
-          tool(1, 'users', 'Characters', 'Visualize your cast, find lookalikes, build character sheets', () => books.length ? pickBook('Characters of which book?', b => { openBook(b.id); go('cast'); }) : toast('Create a book first.')),
-          tool(2, 'brain', 'Brainstormer', 'Plan books, fix plots, ask anything about your library', () => go('brainstorm')),
-          tool(3, 'dict', 'Words', 'Dictionary, thesaurus, wiki and word bank', () => go('words')),
-          tool(4, 'stats', 'Stats', 'Words written, AI help, streaks and goals', () => go('stats')),
-          tool(5, 'upload', 'Import', 'From Google Docs, Word or text', () => importSheet({ go, onDone: draw })),
-          tool(6, 'download', 'Export', 'Word, PDF, EPUB and more', () => books.length ? pickBook('Export which book?', exportSheet) : toast('Create a book first.')),
-          tool(7, 'palette', 'Themes', 'Colours, corners, fonts and animations', () => themeSheet(draw))),
         books.length ? [
           h('div', { class: 'sect-h' }, 'Shelf'),
           h('div', { class: 'shelf' }, books.map((b, i) => h('div', { class: 'book', style: { '--i': i + 3 } },
@@ -125,6 +147,7 @@ export function libraryView(go) {
               iconBtn('more', `Options for ${b.title}`, () => bookMenu(b), { style: { width: '40px', height: '40px', marginTop: '-6px' } })))))] :
         h('div', { class: 'empty' }, h('img', { src: 'logo.svg', alt: '' }), h('p', { class: 't-body' }, 'Write with live autocorrect, plot hole warnings and a planner that knows your story.'),
           h('div', { class: 'row wrap', style: { justifyContent: 'center' } }, btn('New book', () => bookSheet(null), '', 'add'), btn('Import a novel', () => importSheet({ go, onDone: draw }), 'outlined', 'upload')))),
+      dial(books),
       books.length ? h('button', { class: 'fab sl', onClick: () => bookSheet(null) }, ic('add'), 'New book') : null);
   }
   const show = () => { draw(); root.querySelectorAll('.stat-pill b').forEach(b => { const raw = b.textContent, n = +raw.replace(/,/g, ''); if (Number.isFinite(n) && n > 1) countUp(b, n, 800); }); };

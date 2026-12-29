@@ -11,7 +11,7 @@ const NB = window.HyPenNative;
 const SIX_HOURS = 6 * 3600e3;
 
 /* ---------- pure helpers live in versions.js ---------- */
-import { parseVersion, compareVersions, pickAsset as pickFor, cleanRepo, isNewer as newer } from './versions.js';
+import { parseVersion, compareVersions, pickAsset as pickFor, cleanRepo, isNewer as newer, parseReleaseFeed, releaseAssets } from './versions.js';
 export { parseVersion, compareVersions, cleanRepo };
 export const isNewer = (latest, current = VERSION) => newer(latest, current);
 /** Which platform this build runs on. */
@@ -29,16 +29,49 @@ export const latest = { info: null, error: '', checking: false };
 const headers = (token, accept = 'application/vnd.github+json') => ({ Accept: accept, ...(token ? { Authorization: `Bearer ${token}` } : {}) });
 const doFetch = (url, opts) => (T?.http?.fetch ? T.http.fetch(url, opts) : fetch(url, opts));
 
-/** Ask GitHub for the newest release. Throws a message a person can act on. */
+/**
+ * A GET that works wherever HyPen runs: Android's own network stack (no browser limits), the desktop shell's
+ * HTTP client, or plain fetch in a browser. Resolves { status, text } and never throws on a bad status.
+ */
+export function plainGet(url, token = '') {
+  if (NB?.httpGet) return new Promise((resolve, reject) => {
+    const id = 'g' + Math.random().toString(36).slice(2);
+    const reg = (window.__nativeGet ||= {});
+    const timer = setTimeout(() => { delete reg[id]; reject(new Error('timeout')); }, 20000);
+    reg[id] = (status, b64) => { clearTimeout(timer); delete reg[id]; let text = ''; try { text = new TextDecoder().decode(Uint8Array.from(atob(b64 || ''), c => c.charCodeAt(0))); } catch {} resolve({ status, text }); };
+    NB.httpGet(url, token || '', id);
+  });
+  return doFetch(url, { headers: headers(token) }).then(async r => ({ status: r.status, text: await r.text() }));
+}
+
+/**
+ * Ask GitHub for the newest release. Three routes, so a rate limit or a wrong token never blocks updating:
+ * the API with the token, the API without it (a bad token must not break a public repository), and the
+ * public release feed. Throws a message a person can act on.
+ */
 export async function fetchLatest(repo = repoOf(), token = upd().token) {
   if (!repo) throw new Error('No repository set. Add it under Settings → About and updates.');
-  let res;
-  try { res = await doFetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: headers(token) }); }
-  catch { throw new Error('Could not reach GitHub. Check your connection.'); }
-  if (res.status === 404) throw new Error(token ? `No release found for ${repo}.` : `No release found for ${repo}. If the repository is private, add an access token.`);
-  if (res.status === 401 || res.status === 403) throw new Error('GitHub refused the request. Check the access token, or wait a little if you checked many times.');
-  if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
-  return res.json();
+  const api = `https://api.github.com/repos/${repo}/releases/latest`;
+  let status = 0, limited = false, tokenBad = false, offline = false;
+  const tryApi = async (tk) => {
+    try { const r = await plainGet(api, tk); status = r.status; if (r.status === 200) return JSON.parse(r.text); } catch { offline = true; }
+    return null;
+  };
+  let rel = token ? await tryApi(token) : null;
+  if (!rel && token && (status === 401 || status === 403)) tokenBad = status === 401;
+  if (!rel) { const first = status; rel = await tryApi(''); if (!token) { limited = first === 403 || status === 403; } else limited = limited || status === 403; }
+  if (rel) return rel;
+  // The public feed: no token, no rate limit.
+  try {
+    const r = await plainGet(`https://github.com/${repo}/releases.atom`, token);
+    const f = r.status === 200 ? parseReleaseFeed(r.text) : null;
+    if (f) return { ...f, assets: releaseAssets(repo, f.tag_name) };
+  } catch { offline = true; }
+  if (offline && !status) throw new Error('Could not reach GitHub. Check your connection.');
+  if (status === 404 || status === 0) throw new Error(token ? `No release found for ${repo}. Check the repository name and the token.` : `No public release found for ${repo}. If the repository is private, add an access token under Settings.`);
+  if (tokenBad) throw new Error('GitHub did not accept the access token. Remove it for a public repository, or paste a new one.');
+  if (limited) throw new Error('GitHub is limiting requests from this network. Try again in a few minutes.');
+  throw new Error(`GitHub answered ${status}.`);
 }
 
 /** Turn a GitHub release into what the UI needs. */

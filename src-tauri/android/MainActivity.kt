@@ -219,6 +219,27 @@ class MainActivity : TauriActivity() {
             }
         }
 
+        /** Plain GET on Android's own network stack: no browser limits. Answers window.__nativeGet[id](status, base64). */
+        @JavascriptInterface
+        fun httpGet(url: String, token: String, id: String) {
+            Thread {
+                var status = 0
+                var b64 = ""
+                try {
+                    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    c.connectTimeout = 15000; c.readTimeout = 15000; c.instanceFollowRedirects = true
+                    c.setRequestProperty("User-Agent", "HyPen")
+                    c.setRequestProperty("Accept", "application/vnd.github+json, application/atom+xml, */*")
+                    if (token.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer " + token)
+                    status = c.responseCode
+                    val stream = if (status in 200..299) c.inputStream else c.errorStream
+                    if (stream != null) b64 = Base64.encodeToString(stream.use { it.readBytes() }, Base64.NO_WRAP)
+                } catch (e: Exception) { /* status stays 0: the page reports it as offline */ }
+                val idq = JSONObject.quote(id)
+                runOnUiThread { web?.evaluateJavascript("window.__nativeGet && window.__nativeGet[" + idq + "] && window.__nativeGet[" + idq + "](" + status + ", '" + b64 + "')", null) }
+            }.start()
+        }
+
         @JavascriptInterface
         fun installApk(url: String, token: String): String {
             Thread { downloadAndInstall(url, token) }.start()

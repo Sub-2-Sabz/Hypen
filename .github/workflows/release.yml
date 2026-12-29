@@ -35,9 +35,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          NOTES=$(printf '%s\n\nBuilt from commit %s.' "${COMMIT_MESSAGE:-Manual build}" "${GITHUB_SHA::7}")
+          # Release notes: this version's section of CHANGELOG.md, then the commit message.
+          BASE=$(tr -d '[:space:]' < version.txt)
+          awk -v b="## [$BASE]" 'index($0,b)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
+          printf '\n%s\n\nBuilt from commit %s.\n' "${COMMIT_MESSAGE:-Manual build}" "${GITHUB_SHA::7}" >> notes.md
           gh release create "v${{ steps.v.outputs.version }}" --draft --target "$GITHUB_SHA" \
-            --title "HyPen ${{ steps.v.outputs.version }}" --notes "$NOTES"
+            --title "HyPen ${{ steps.v.outputs.version }}" --notes-file notes.md
 
   desktop:
     needs: prepare
