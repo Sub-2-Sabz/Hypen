@@ -26,9 +26,9 @@ Your books live on your device. The AI is bring-your-own-key: text goes only to 
 
 | | |
 |---|---|
-| **Write** | Rich text, chapters, tables, images, find and replace, version history, focus mode, typewriter scrolling, sprints and daily goals. |
-| **Autocorrect** | Offline and instant, in Rust: smart quotes, dashes, about 600 typo fixes, a/an, doubled words, stuck caps, and real-word mix-ups such as *should of* and *its a*. Dialect and your own dictionary are left alone. |
-| **AI assistant** | Ghost-text continuations, rewrite, margin warnings for plot holes and continuity slips (only when it can quote your text), and a chat that has read your whole book. |
+| **Write** | Rich text with a compact toolbar, chapters and a scene outline you can reorder, snippets (`;sb`), writing insights (readability, rhythm, repeated words), tables, images, find and replace, version history, focus mode, typewriter scrolling, sprints and daily goals. |
+| **Autocorrect** | Offline and instant, in Rust: smart quotes, dashes, about 950 typo fixes, a/an, doubled words, stuck caps, and real-word mix-ups such as *should of*, *its a* and *they was*, dialogue-tag commas, and it learns the words you undo. Dialect and your own dictionary are left alone. |
+| **AI assistant** | Ghost-text continuations, twelve one-tap actions on a selection or paragraph (tighter, more vivid, show don’t tell, polish dialogue…), margin warnings for plot holes and continuity slips (only when it can quote your text), and a chat that has read your whole book. |
 | **Brainstormer** | A chat that sees every book you have. It plans new ones and, if you allow it, edits chapters and details. Every AI edit is saved to history first. |
 | **Characters** | A cast per book, detected from your chapters. Find lookalike characters, fetch reference photos from AniList, MyAnimeList and Wikipedia, and build a full character sheet. |
 | **Plan** | Board, outline, story bible, goals and statistics. |

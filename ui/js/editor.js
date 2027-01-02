@@ -1,7 +1,8 @@
 // The rich-text editor: contenteditable plus text maps, highlights and live autocorrect.
 import { core } from './bridge.js';
 import { h, uid, esc, debounce } from './lib.js';
-import { S, knownWords } from './state.js';
+import { S, knownWords, acOpts } from './state.js';
+import { expandAt } from './snippets.js';
 import { italicRanges, markItalics, italicShare, stripMarks, hasMarks, marksToHtml } from './thoughts.js';
 
 const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'UL', 'OL', 'TABLE', 'TR', 'TD', 'TH', 'HR', 'PRE']);
@@ -115,6 +116,11 @@ export class Editor extends EventTarget {
       if (!e.inputType || /^(delete|history|format)/.test(e.inputType)) return;
       this.autocorrect(e);
     });
+    // Undoing a correction right away tells us the writer did not want it.
+    b.addEventListener('beforeinput', (e) => {
+      const f = this.lastFix;
+      if (e.inputType === 'historyUndo' && f && Date.now() - f.at < 6000) { this.lastFix = null; this.dispatchEvent(new CustomEvent('undofix', { detail: f })); }
+    });
     b.addEventListener('paste', async (e) => {
       e.preventDefault();
       const cd = e.clipboardData;
@@ -147,8 +153,9 @@ export class Editor extends EventTarget {
     if (caret == null || caret < 1) return;
     const before = map.text.slice(0, caret);
     if (!BOUNDARY.test(before.slice(-1))) return;
-    let fix;
-    try { fix = await core('live_fix', { before, opts: S.settings.autocorrect, extra: knownWords() }); } catch { return; }
+    let fix = expandAt(before, S.settings.snippets);
+    const isSnippet = !!fix;
+    if (!fix) try { fix = await core('live_fix', { before, opts: acOpts(), extra: knownWords() }); } catch { return; }
     if (!fix) return;
     // The user may have kept typing while the core answered. The edit still applies
     // if everything up to its end is unchanged and the caret is past it; the caret then shifts by the delta.
@@ -160,8 +167,10 @@ export class Editor extends EventTarget {
     const r = makeRange(map2, fix.from, fix.to);
     if (!r) return;
     s2.removeAllRanges(); s2.addRange(r);
+    const original = map2.text.slice(fix.from, fix.to);
     document.execCommand('insertText', false, fix.text);
     this.setCaretIn(blk, now + fix.text.length - (fix.to - fix.from));
+    this.lastFix = isSnippet ? null : { from: original, to: fix.text, at: Date.now() };
   }
   // --- ghost text, sentence helpers, findings ------------------------------
   setGhost(text) {
@@ -417,6 +426,24 @@ export class Editor extends EventTarget {
     const r = makeRange(this.map, hit.s, hit.e);
     r?.startContainer.parentElement?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
+  /** Select the whole paragraph the caret is in. Returns false when the caret is not in one. */
+  selectBlock() {
+    const blk = this.blockAtCaret();
+    if (!blk || !blk.textContent.trim()) return false;
+    const r = document.createRange(); r.selectNodeContents(blk);
+    const g = getSelection(); g.removeAllRanges(); g.addRange(r);
+    this.dispatchEvent(new CustomEvent('caret'));
+    return true;
+  }
+  /** Scroll to the block at `index` and put the caret at its start. */
+  jumpToBlock(index) {
+    const el = this.body.children[Math.max(0, Math.min(index, this.body.children.length - 1))];
+    if (!el) return;
+    this.focus();
+    const r = document.createRange(); r.selectNodeContents(el); r.collapse(true);
+    const g = getSelection(); g.removeAllRanges(); g.addRange(r);
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
   clearFind() { if (hasHighlights) { CSS.highlights.delete('hy-find'); CSS.highlights.delete('hy-find-on'); } this.hits = []; }
   replaceHit(i, text) { const hit = this.hits?.[i]; return hit ? this.replace(hit.s, hit.e, text) : false; }
   replaceAll(query, text, opts) {
@@ -437,14 +464,14 @@ export class Editor extends EventTarget {
     for (const blk of blocks) {
       const map = buildMap(blk);
       if (!map.text.trim()) continue;
-      const out = await core('autoformat', { text: map.text.replace(/\n$/, ''), opts: S.settings.autocorrect, extra });
+      const out = await core('autoformat', { text: map.text.replace(/\n$/, ''), opts: acOpts(), extra });
       if (out === map.text.replace(/\n$/, '')) continue;
       if (blk.querySelector('b,i,u,s,a,span,font,sup,sub,img')) {
         // Styled paragraph: patch text nodes one at a time (keeps bold/italic runs).
         for (const seg of map.segs) {
           const prefix = map.text.slice(0, seg.s);
-          const piece = await core('autoformat', { text: prefix + seg.node.data, opts: S.settings.autocorrect, extra });
-          const base = await core('autoformat', { text: prefix, opts: S.settings.autocorrect, extra });
+          const piece = await core('autoformat', { text: prefix + seg.node.data, opts: acOpts(), extra });
+          const base = await core('autoformat', { text: prefix, opts: acOpts(), extra });
           const add = piece.startsWith(base) ? piece.slice(base.length) : null;
           if (add != null && add !== seg.node.data) { seg.node.data = add; changed++; }
         }

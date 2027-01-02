@@ -1,7 +1,7 @@
 //! Live autocorrect (one small edit per keystroke) and whole-text auto format.
 use crate::json::Json;
 use crate::spell::{apply_case, is_word_char, known, norm, rank, safe_fix, typo_fix};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub struct Opts {
@@ -15,11 +15,13 @@ pub struct Opts {
     pub grammar: bool,
     /// Also accept a unique near-miss spelling fix.
     pub aggressive: bool,
+    /// Corrections the writer made by hand, lowercase word -> replacement. Applied before anything else.
+    pub learned: HashMap<String, String>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, grammar: true, aggressive: false }
+        Opts { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, grammar: true, aggressive: false, learned: HashMap::new() }
     }
 }
 
@@ -39,6 +41,10 @@ impl Opts {
             spacing: f("spacing", d.spacing),
             grammar: f("grammar", d.grammar),
             aggressive: f("aggressive", d.aggressive),
+            learned: match j.get("learned") {
+                Json::Obj(m) => m.iter().filter_map(|(k, v)| match v { Json::Str(t) if !k.is_empty() && !t.is_empty() => Some((k.to_lowercase(), t.clone())), _ => None }).collect(),
+                _ => HashMap::new(),
+            },
         }
     }
 }
@@ -192,7 +198,9 @@ fn fix_word(word: &str, prefix: &str, o: &Opts, extra: &HashSet<String>, boundar
     if o.capitalize && (lw == "i" || ["i'm", "i'll", "i've", "i'd"].contains(&lw.as_str())) {
         w = cap_first(&w);
     }
-    if o.typos && !extra.contains(&lw) && (!known(&lw, extra) || typo_fix(&lw).is_some()) {
+    if let Some(t) = o.learned.get(&lw) {
+        w = apply_case(word, t);
+    } else if o.typos && !extra.contains(&lw) && (!known(&lw, extra) || typo_fix(&lw).is_some()) {
         if let Some(f) = safe_fix(word, extra, o.aggressive) {
             w = f;
         }
@@ -230,6 +238,10 @@ const PHRASES: &[(&str, &str, &str, &str)] = &[
     ("greater", "then", "greater", "than"), ("taller", "then", "taller", "than"), ("longer", "then", "longer", "than"), ("shorter", "then", "shorter", "than"), ("harder", "then", "harder", "than"),
     ("easier", "then", "easier", "than"), ("darker", "then", "darker", "than"), ("brighter", "then", "brighter", "than"), ("louder", "then", "louder", "than"), ("colder", "then", "colder", "than"),
     ("other", "then", "other", "than"),
+    ("he", "don't", "he", "doesn't"), ("she", "don't", "she", "doesn't"), ("it", "don't", "it", "doesn't"), ("he", "dont", "he", "doesn't"), ("she", "dont", "she", "doesn't"), ("it", "dont", "it", "doesn't"),
+    ("you", "was", "you", "were"), ("we", "was", "we", "were"), ("they", "was", "they", "were"),
+    ("there", "own", "their", "own"), ("there", "going", "they're", "going"), ("there", "not", "they're", "not"), ("their", "going", "they're", "going"), ("their", "not", "they're", "not"),
+    ("there", "friends", "their", "friends"), ("there", "eyes", "their", "eyes"), ("there", "hands", "their", "hands"), ("there", "faces", "their", "faces"), ("there", "voices", "their", "voices"),
     ("each", "others", "each", "other's"), ("loose", "my", "lose", "my"), ("loose", "your", "lose", "your"), ("loose", "his", "lose", "his"), ("loose", "her", "lose", "her"),
     ("loose", "their", "lose", "their"), ("loose", "track", "lose", "track"), ("loose", "sight", "lose", "sight"),
 ];
@@ -256,7 +268,7 @@ fn phrase_fix(prefix: &str, word: &str, smart: bool) -> Option<(usize, String)> 
     if prev_clean.len() != prev.len() || prev.is_empty() {
         return None; // punctuation or a quote hugs the word: leave it alone
     }
-    let (lp, lw) = (prev.replace('’', "'").to_lowercase(), word.to_lowercase());
+    let (lp, lw) = (prev.replace('’', "'").to_lowercase(), word.replace('’', "'").to_lowercase());
     if lp == "lets" && !starts_clause(&prefix[..start]) {
         return None; // "she lets go" is fine; "lets go" opening a clause means "let's go"
     }
@@ -299,7 +311,7 @@ pub fn live_fix(before: &str, o: &Opts, extra: &HashSet<String>) -> Option<Edit>
         if o.spacing && last == ' ' && head.ends_with(' ') && !head.trim().is_empty() {
             return Some(Edit { from: hl - 1, to: hl + 1, text: " ".into() });
         }
-        if o.spacing && ",.;:!?".contains(last) && head.ends_with(' ') && !head.trim_end().is_empty() && !head.ends_with('\n') {
+        if o.spacing && ",.:!?".contains(last) && head.ends_with(' ') && !head.trim_end().is_empty() && !head.ends_with('\n') {
             return Some(Edit { from: hl - 1, to: hl + 1, text: last.to_string() });
         }
         return None;
@@ -308,6 +320,11 @@ pub fn live_fix(before: &str, o: &Opts, extra: &HashSet<String>) -> Option<Edit>
     let prefix: String = hc[..s].iter().collect();
     let fixed = fix_word(&word, &prefix, o, extra, last == ' ');
     if fixed != word {
+        if o.grammar {
+            if let Some((st, text)) = phrase_fix(&prefix, &fixed, o.smart_quotes) {
+                return Some(Edit { from: u16len(&prefix[..st]), to: hl, text });
+            }
+        }
         return Some(Edit { from: u16len(&prefix), to: hl, text: fixed });
     }
     if o.grammar {
@@ -439,5 +456,34 @@ pub fn format_text(input: &str, o: &Opts, extra: &HashSet<String>) -> String {
             i += 1;
         }
     }
-    res.trim_end_matches(' ').to_string()
+    let res = res.trim_end_matches(' ').to_string();
+    if o.grammar && o.smart_quotes { dialogue_tags(&res) } else { res }
+}
+
+const SPEECH_VERBS: &[&str] = &[
+    "said", "asked", "replied", "whispered", "muttered", "murmured", "shouted", "yelled", "called", "answered", "added", "continued", "explained",
+    "snapped", "sighed", "laughed", "growled", "hissed", "admitted", "suggested", "offered", "warned", "insisted", "demanded", "cried", "breathed",
+];
+
+/// Fiction punctuation: a closing quote that ends with a full stop but is followed by a speech tag takes a comma instead
+/// ("Go." she said -> "Go," she said). Only lowercase pronoun tags are touched, since a name could start a new sentence.
+pub fn dialogue_tags(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '.' && i + 2 < chars.len() && matches!(chars[i + 1], '”' | '"') && chars[i + 2] == ' ' && !(i > 0 && chars[i - 1] == '.') {
+            let rest: String = chars[i + 3..].iter().take(24).collect();
+            let mut it = rest.split(|c: char| !c.is_alphabetic());
+            let (a, b) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+            if matches!(a, "he" | "she" | "they" | "i" | "we" | "it") && SPEECH_VERBS.contains(&b) {
+                out.push(',');
+                i += 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }

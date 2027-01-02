@@ -1,12 +1,14 @@
 // App state, persistence and book operations.
 import { kvGet, kvSet, kvAll, kvDel } from './store.js';
 import { uid, today, debounce } from './lib.js';
+import { DEFAULT_SNIPPETS } from './snippets.js';
 
 export const DEFAULTS = {
   theme: 'system', paper: 'match', fontSize: 19, lineHeight: 1.75, pageWidth: 760, indent: false,
   font: 'Book serif', paraGap: 0.7, letterSpacing: 0, tone: 'auto', justify: false, hyphens: false,
   autocorrect: { smart_quotes: true, dashes: true, ellipsis: true, capitalize: true, typos: true, spacing: true, grammar: true, aggressive: false },
   spell: true, style: true,
+  learn: { never: [], fixes: {}, hits: {} }, snippets: DEFAULT_SNIPPETS, tapFix: true,
   ai: { preset: '', provider: 'openai', key: '', model: '', base_url: '', live: true, check: true, ghost: true, autofix: true, delay: 1500, fetched: {}, edit: 'ask' },
   recap: { seen: 0 },
   update: { repo: '', token: '', auto: true, last: 0 },
@@ -123,9 +125,12 @@ export function deleteChapter(b, id) {
   return true;
 }
 
+/** Autocorrect options as the core wants them: the switches plus what the writer has taught it. */
+export const acOpts = () => ({ ...S.settings.autocorrect, learned: S.settings.learn?.fixes || {} });
+
 /** Names the spell checker must never flag: characters, places, the book's own title. */
 export function knownWords(b = S.book) {
-  const words = new Set(S.settings.dict);
+  const words = new Set([...S.settings.dict, ...(S.settings.learn?.never || [])]);
   const add = (s) => String(s || '').split(/[^\p{L}'’]+/u).filter(w => w.length > 1).forEach(w => words.add(w.toLowerCase()));
   if (b) {
     b.bible.cast.forEach(c => { add(c.name); add(c.aliases); });

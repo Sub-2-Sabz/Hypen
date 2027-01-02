@@ -3,6 +3,26 @@
 All notable changes to HyPen. The newest version is first. The app shows the same list under
 **Settings → Updates and about → What’s new**, and each GitHub release carries its section.
 
+## [1.4] - 2027-01-02
+
+### New
+- A reworked writer toolbar: one short row of everyday tools, with the rest sliding out from the arrow at the end.
+- AI actions in one menu: fix grammar, tighter, more vivid, add senses, show don’t tell, expand, shorten, polish dialogue, tone changes, describe it, or your own instruction. With nothing selected they work on the paragraph you are in.
+- Ask about a selection: send a passage to the chat with one tap.
+- Scenes: see a chapter as scenes with word counts, jump to one, and move it up or down. Scene breaks have their own button.
+- Writing insights: reading ease, sentence rhythm, words and phrases you lean on, -ly adverbs and filter words, with plain tips. Tap a word to find it.
+- Snippets: type ;sb, ;em or your own code and a space, and it expands in place.
+
+### Autocorrect
+- About 950 built-in typo fixes, up from about 600.
+- It learns from you: undo a correction and that word is left alone; pick the same fix twice and it starts making it for you. See and edit both in Settings → Writing.
+- Agreement and homophones: he don’t → he doesn’t, they was → they were, there own → their own, and more.
+- Fiction punctuation: “Go.” she said becomes “Go,” she said.
+
+### Fixed
+- A space before ; is no longer removed while you type, so snippet codes work.
+- The toolbar fits a phone’s width without scrolling.
+
 ## [1.3] - 2026-12-29
 
 ### New

@@ -51,6 +51,8 @@ const P = {
   image: 'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M9 9v.01', table: 'M4 5h16v14H4z M4 10h16 M4 15h16 M10 5v14',
   color: 'M6 17L12 5l6 12 M8.2 13h7.6 M5 21h14', mark: 'M13 4l7 7-8 8-7-7z M4 21h8', clear: 'M7 5h11 M13 5l-3 14 M5 21L21 3',
   pagebreak: 'M4 12h3 M10.5 12h3 M17 12h3 M7 4h10v5 M7 20h10v-5',
+  bolt: 'M13 3L5 13h6l-1 8 8-10h-6z',
+  outline: 'M4 6h16 M4 12h10 M4 18h13 M18 15l3 3-3 3',
   wand: 'M5 19L15 9 M14 4v3 M12.5 5.5h3 M19 9v3 M17.5 10.5h3 M8 3v2 M7 4h2',
   trash: 'M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13', copy: 'M9 9h11v11H9z M5 15V4h11',
   people: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6 M17 11a2.5 2.5 0 1 0 0-5 M17 14c2.5 0 4 2 4 5',

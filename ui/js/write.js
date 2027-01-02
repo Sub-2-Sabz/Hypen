@@ -3,6 +3,8 @@ import { core } from './bridge.js';
 import { Editor, buildMap, offsetOf } from './editor.js';
 const buildText = (n) => buildMap(n).text;
 import { h, ic, icon, iconBtn, btn, sheet, menu, toast, field, input, textarea, seg, fmt, bars, confirmSheet, debounce } from './lib.js';
+import { aiActionsSheet } from './aiactions.js';
+import { outlineSheet, insightsSheet, snippetPicker } from './writertools.js';
 import { S, countWords, on, emit, touch, chapter, addChapter, moveChapter, deleteChapter, bookWords, logWords, snapshot, knownWords, saveSettings, saveStats, writtenToday } from './state.js';
 import { stripMarks, hasMarks, marksToHtml } from './thoughts.js';
 import { refreshMemorySoon } from './bookmem.js';
@@ -162,6 +164,14 @@ export function createWrite(go) {
     focusOff = off;
   }
 
+  function openOutline() {
+    outlineSheet({
+      html: () => ed.getHtml(),
+      setHtml: (html) => { ed.setHtml(html); save(); },
+      jump: (block) => ed.jumpToBlock(block),
+      breakHere: () => ed.insertHtml('<hr class="scene-break"><p><br></p>'),
+    });
+  }
   function moreMenu() {
     menu([
       { icon: 'download', label: 'Export', sub: 'Word, PDF, EPUB and more', onSelect: () => exportSheet(S.book, { chapterId: loaded, flush }) },
@@ -171,6 +181,9 @@ export function createWrite(go) {
       { icon: 'eye', label: 'Focus mode', sub: 'Hide everything but the page', onSelect: focusMode },
       { icon: 'clock', label: 'Writing sprint', sub: sprintActive() ? 'One is already running' : 'Race a timer and count your words', onSelect: () => !sprintActive() && sprintSheet({ count: () => bookWords(S.book), host: desk.parentNode }) },
       { icon: 'write', label: S.settings.typewriter ? 'Typewriter scrolling: on' : 'Typewriter scrolling', sub: 'Keep the line you are writing in the middle', onSelect: () => { S.settings.typewriter = !S.settings.typewriter; saveSettings(); toast(S.settings.typewriter ? 'Typewriter scrolling on.' : 'Typewriter scrolling off.'); } },
+      { icon: 'outline', label: 'Scenes', sub: 'See and reorder this chapter’s scenes', onSelect: openOutline },
+      { icon: 'stats', label: 'Writing insights', sub: 'Readability, rhythm, repeated words', onSelect: () => insightsSheet(() => ed.text(), (w) => toggleFind(w)) },
+      { icon: 'bolt', label: 'Snippets', sub: 'Type ;sb and more to expand text', onSelect: () => snippetPicker(x => ed.insertAtCaret(x)) },
       { icon: 'image', label: 'Book details and style', sub: 'Cover, genres, tense and point of view', onSelect: () => bookDetailsSheet(S.book, renderBar) },
       { divider: true },
       { icon: 'wand', label: 'Auto format chapter', sub: 'Quotes, dashes, spacing, capitals', onSelect: async () => { const n = await ed.autoFormat(); toast(n ? 'Chapter formatted.' : 'Nothing to fix.'); } },
@@ -201,7 +214,34 @@ export function createWrite(go) {
     link: tb('Link', 'link', linkSheet), image: tb('Image', 'image', pickImage), table: tb('Table', 'table', tableSheet),
     brk: tb('Page break', 'pagebreak', () => ed.insertHtml('<hr class="page-break"><p><br></p>')), clear: tb('Clear formatting', 'clear', () => { ed.exec('removeFormat'); ed.block('p'); }),
   };
-  toolsEl.append(T.undo, T.redo, sep(), T.bold, T.italic, T.underline, T.strike, sep(), T.style, T.color, T.mark, sep(), T.ul, T.ol, T.quote, sep(), T.link, T.image, T.table, T.brk, T.clear);
+  Object.assign(T, {
+    snip: tb('Snippets', 'bolt', () => snippetPicker(x => ed.insertAtCaret(x))),
+    ai: tb('AI actions', 'ai', openAiActions),
+    scenebrk: tb('Scene break', 'outline', () => ed.insertHtml('<hr class="scene-break"><p><br></p>')),
+    find: tb('Find and replace', 'search', () => toggleFind()),
+  });
+  // The everyday tools stay in one short row; the rest slide out from the last button.
+  const moreRow = h('div', { class: 'tools-row tools-more', 'aria-hidden': 'true' }, T.strike, T.color, T.mark, T.ol, T.quote, T.link, T.image, T.table, T.scenebrk, T.brk, T.find, T.clear);
+  const moreBtn = tb('More tools', 'chev', () => setMore(!toolsEl.classList.contains('open')));
+  moreBtn.classList.add('tools-toggle');
+  function setMore(on) {
+    toolsEl.classList.toggle('open', on);
+    moreBtn.setAttribute('aria-expanded', String(on));
+    moreRow.setAttribute('aria-hidden', String(!on));
+    moreRow.toggleAttribute('inert', !on);
+    S.settings.toolsOpen = on; saveSettings();
+  }
+  toolsEl.append(h('div', { class: 'tools-row tools-main' }, T.undo, T.redo, sep(), T.bold, T.italic, T.underline, sep(), T.style, T.ul, sep(), T.snip, T.ai, moreBtn), moreRow);
+  moreRow.toggleAttribute('inert', true);
+  if (S.settings.toolsOpen) setMore(true);
+  function openAiActions() {
+    aiActionsSheet({
+      rewrite, continueNow: () => continueNow(), ideasNow,
+      askAbout: () => { const q = ed.selectionText().trim().slice(0, 600); const c = createChat({ go, onInsert, compact: true, flush, refresh: reloadChapter }); chatSheet(c); c.prefill(`About this passage:\n“${q}”\n\n`); },
+      hasSelection: () => !!(ed.selectionText() || '').trim(),
+      selectBlock: () => { if (ed.selectBlock()) return true; toast('Click in a paragraph first.'); return false; },
+    });
+  }
   ed.addEventListener('caret', debounce(() => {
     const f = ed.formatState();
     for (const [k, v] of Object.entries({ bold: f.bold, italic: f.italic, underline: f.underline, strike: f.strike, ul: f.ul, ol: f.ol, quote: f.block === 'blockquote' })) T[k].setAttribute('aria-pressed', String(!!v));
@@ -257,8 +297,8 @@ export function createWrite(go) {
 
   // ---- find & replace -------------------------------------------------------------------
   let hit = 0;
-  function toggleFind() {
-    if (!findEl.classList.contains('hide')) { findEl.classList.add('hide'); ed.clearFind(); return; }
+  function toggleFind(prefill) {
+    if (!findEl.classList.contains('hide')) { findEl.classList.add('hide'); ed.clearFind(); if (typeof prefill !== 'string') return; }
     const q = h('input', { type: 'search', placeholder: 'Find', 'aria-label': 'Find', enterkeyhint: 'search' });
     const r = h('input', { type: 'text', placeholder: 'Replace with', 'aria-label': 'Replace with' });
     const count = h('span', { class: 't-small muted' }, '');
@@ -270,7 +310,7 @@ export function createWrite(go) {
       btn('Replace', () => { if (ed.replaceHit(hit, r.value)) { run(); } }, 'tonal'), btn('All', () => { const n = ed.replaceAll(q.value, r.value); run(); toast(`Replaced ${n}.`); }, 'tonal'),
       iconBtn('close', 'Close find', toggleFind));
     findEl.classList.remove('hide');
-    q.focus();
+    if (typeof prefill === 'string' && prefill) { q.value = prefill; run(); } else q.focus();
   }
 
   // ---- chapters -----------------------------------------------------------------------
@@ -556,7 +596,27 @@ export function createWrite(go) {
     const t = ed.text().slice(m.s, m.e);
     if (m.w && t !== m.w) return toast('That text has changed. It will recheck in a moment.');
     ed.replace(m.s, m.e, text);
+    learnFix(m.w, text);
   }
+  /** The second time you pick the same fix for the same word, autocorrect starts doing it for you. */
+  function learnFix(from, to) {
+    if (!S.settings.tapFix || !from || !/^[\p{L}'’]+$/u.test(from) || !/^[\p{L}'’]+$/u.test(to)) return;
+    const L = S.settings.learn, key = from.toLowerCase() + '>' + to;
+    L.hits[key] = (L.hits[key] || 0) + 1;
+    if (L.hits[key] >= 2 && !L.fixes[from.toLowerCase()]) {
+      L.fixes[from.toLowerCase()] = to;
+      toast(`Learned: ${from} → ${to}.`, { label: 'Undo', onClick: () => { delete L.fixes[from.toLowerCase()]; L.hits[key] = 0; saveSettings(); } });
+    }
+    saveSettings();
+  }
+  ed.addEventListener('undofix', (e) => {
+    const { from } = e.detail;
+    if (!/^[\p{L}'’]+$/u.test(from)) return;
+    const lw = from.toLowerCase(), L = S.settings.learn;
+    if (!L.never.includes(lw)) L.never.push(lw);
+    saveSettings(); ed.scanNow();
+    toast(`Got it. “${from}” will be left alone.`);
+  });
   function addWord(w) {
     const lw = w.toLowerCase();
     if (!S.settings.dict.includes(lw)) S.settings.dict.push(lw);

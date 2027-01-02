@@ -136,5 +136,7 @@ export function createChat({ go, onInsert, compact = false, scope = 'book', flus
   }
   const clear = () => { if (lib) S.brainstorm.messages = []; else S.book.chat = []; save(); draw(); };
   draw();
-  return { el: root, draw, clear, send };
+  /** Put text in the message box (for example a quoted passage) and focus it. */
+  const prefill = (text) => { box.value = text; box.dispatchEvent(new Event('input')); setTimeout(() => { box.focus(); box.setSelectionRange(text.length, text.length); }, 60); };
+  return { el: root, draw, clear, send, prefill };
 }

@@ -7,6 +7,7 @@ import { TONES, LENGTHS, INITIATIVE, EDIT_MODES } from './aictx.js';
 import { S, saveSettings } from './state.js';
 import { PRESETS, presetOf, applyPreset, listModels } from './providers.js';
 import { typographyPanel } from './typography.js';
+import { learnedSheet, snippetsSheet } from './learnpanel.js';
 import { pushBack } from './back.js';
 import { whatsNewSheet } from './changelog.js';
 import { saveFile, pickFile } from './bridge.js';
@@ -85,10 +86,13 @@ export function settingsView(back) {
         sw('Smart quotes', '“curly” quotes and apostrophes as you type', 'autocorrect.smart_quotes', a.smart_quotes),
         sw('Dashes and ellipses', '-- becomes —, ... becomes …', 'autocorrect.dashes', a.dashes),
         sw('Capitalize sentences', 'Also fixes a lowercase “i”', 'autocorrect.capitalize', a.capitalize),
-        sw('Fix common typos', 'teh → the, dont → don’t, stoped → stopped, and 480 more', 'autocorrect.typos', a.typos),
+        sw('Fix common typos', 'teh → the, dont → don’t, stoped → stopped, and about 950 more', 'autocorrect.typos', a.typos),
         sw('Tidy spacing', 'Double spaces and spaces before punctuation', 'autocorrect.spacing', a.spacing),
         sw('Smart grammar fixes', 'a apple → an apple, “the the” → “the”, THe → The, monday → Monday', 'autocorrect.grammar', a.grammar),
         sw('Aggressive spelling fixes', 'Also correct near-misses when there is one clear answer. May touch invented words.', 'autocorrect.aggressive', a.aggressive),
+        sw('Learn from my fixes', 'Remember fixes you pick twice and words you undo', 'tapFix', s.tapFix),
+        btn('What autocorrect learned', learnedSheet, 'outlined', 'brain'),
+        btn('Snippets (;sb, ;em…)', snippetsSheet, 'outlined', 'bolt'),
         sw('Underline misspellings', null, 'spell', s.spell),
         sw('Style hints', 'Repeated words, filler, long sentences, dialogue tags', 'style', s.style),
         h('div', { class: 'sect' }, 'Focus'),

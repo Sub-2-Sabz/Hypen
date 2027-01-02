@@ -544,3 +544,37 @@ fn author_voice_and_facts_reach_the_model() {
     let r = call("check", r#"{"text":"x","earlier":"y"}"#);
     assert!(r.contains("word for word"), "findings must quote real text");
 }
+
+#[test]
+fn agreement_and_homophone_phrases() {
+    let fix = |t: &str| format::live_fix(t, &format::Opts::default(), &HashSet::new()).map(|e| (e.from, e.to, e.text));
+    // "they was" -> "they were": the second word is replaced in place.
+    let e = fix("They was ").expect("edit");
+    assert_eq!(e.2, "They were");
+    let e = fix("She dont ").expect("edit");
+    assert_eq!(e.2, "She doesn’t");
+    let e = fix("Take there own ").expect("edit");
+    assert_eq!(e.2, "their own");
+    // Singular "I was" and "he was" stay alone.
+    assert!(fix("I was ").is_none());
+    assert!(fix("He was ").is_none());
+}
+
+#[test]
+fn learned_fixes_win_and_are_case_aware() {
+    let o = format::Opts::from_json(&Json::parse(r#"{"learned":{"teh":"the","kaelen":"Kaelen"}}"#).unwrap());
+    let e = format::live_fix("Teh ", &o, &HashSet::new()).expect("edit");
+    assert_eq!(e.text, "The");
+    let e = format::live_fix("I met kaelen ", &o, &HashSet::new()).expect("edit");
+    assert_eq!(e.text, "Kaelen");
+}
+
+#[test]
+fn dialogue_tags_take_a_comma() {
+    let o = format::Opts::default();
+    let f = |t: &str| format::format_text(t, &o, &HashSet::new());
+    assert_eq!(f("“Go away.” she said."), "“Go away,” she said.");
+    assert_eq!(f("“Go away.” She left."), "“Go away.” She left.");
+    assert_eq!(f("“Why?” he asked."), "“Why?” he asked.");
+    assert_eq!(f("“Wait…” he whispered."), "“Wait…” he whispered.");
+}
